@@ -2,6 +2,7 @@
 
 #include <omp.h>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
@@ -191,7 +192,7 @@ Imagen gaussiano_paralelo(const Imagen& e) {
         }
     }
 
-    // Pasada 2: Vertical repartida por filas (barrera implícita tras la pasada 1)
+    /*// Pasada 2: Vertical repartida por filas (barrera implícita tras la pasada 1)
     #pragma omp parallel for schedule(static)
     for (int y = 0; y < e.alto; ++y) {
         for (int x = 0; x < e.ancho; ++x) {
@@ -203,6 +204,33 @@ Imagen gaussiano_paralelo(const Imagen& e) {
                             temp[(static_cast<std::size_t>(fila) * e.ancho + x) * e.canales + c];
                 }
                 s.poner(x, y, c, redondear(suma));
+            }
+        }
+    }*/
+   // Pasada 2: Vertical por bloques horizontales (tiling en X) para mejorar
+    // la reutilización de líneas de caché en temp a lo largo de las 5 filas del kernel.
+    constexpr int BLOQUE_X = 64;
+    #pragma omp parallel for schedule(static)
+    for (int bx = 0; bx < e.ancho; bx += BLOQUE_X) {
+        const int x_fin = std::min(bx + BLOQUE_X, e.ancho);
+        for (int y = 0; y < e.alto; ++y) {
+            const int y_m2 = recortar(y - 2, e.alto);
+            const int y_m1 = recortar(y - 1, e.alto);
+            const int y_0  = y;
+            const int y_p1 = recortar(y + 1, e.alto);
+            const int y_p2 = recortar(y + 2, e.alto);
+
+            for (int x = bx; x < x_fin; ++x) {
+                for (int c = 0; c < e.canales; ++c) {
+                    const std::size_t base = (static_cast<std::size_t>(x) * e.canales + c);
+                    const double suma =
+                        KERNEL_GAUSS[0] * temp[static_cast<std::size_t>(y_m2) * e.ancho * e.canales + base] +
+                        KERNEL_GAUSS[1] * temp[static_cast<std::size_t>(y_m1) * e.ancho * e.canales + base] +
+                        KERNEL_GAUSS[2] * temp[static_cast<std::size_t>(y_0)  * e.ancho * e.canales + base] +
+                        KERNEL_GAUSS[3] * temp[static_cast<std::size_t>(y_p1) * e.ancho * e.canales + base] +
+                        KERNEL_GAUSS[4] * temp[static_cast<std::size_t>(y_p2) * e.ancho * e.canales + base];
+                    s.poner(x, y, c, redondear(suma));
+                }
             }
         }
     }
