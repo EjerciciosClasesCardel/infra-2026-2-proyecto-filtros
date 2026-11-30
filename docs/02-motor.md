@@ -47,16 +47,18 @@ En todos los filtros paralelos se eligió repartir el ciclo externo de las **fil
 
 *(Sección reservada para las mediciones sobre la imagen de $4096 \times 4096$)*
 
+Todas las mediciones se ejecutaron sobre una imagen de prueba de $4096 \times 4096$ píxeles, realizando $5$ repeticiones por configuración, descartando la primera corrida y tomando la mediana de las $4$ restantes, con el tiempo medido en milisegundos.
+
 ### 3.1. Especificaciones de la máquina de pruebas
 
-* **Procesador:** `[COMPLETAR: Modelo de CPU, núcleos físicos e hilos]`
-* **Memoria RAM:** `[COMPLETAR: Capacidad y tipo]`
-* **Compilador y SO:** `[COMPLETAR: Versión de g++ y distribución Linux]`
+* **Procesador:** Intel(R) Core(TM) i3-1005G1 CPU @ 1.20GHz ($2$ núcleos físicos, $2$ hilos por núcleo = $4$ CPUs lógicas; cachés L1d: $96\text{ KiB}$ en $2$ instancias, L1i: $64\text{ KiB}$ en $2$ instancias, L2: $1\text{ MiB}$ en $2$ instancias, L3: $4\text{ MiB}$ en $1$ instancia)
+* **Memoria RAM:** $14\text{ GiB}$ disponibles en el sistema (con $4.0\text{ GiB}$ de intercambio / *swap*)
+* **Compilador y SO:** `g++` (Ubuntu 15.2.0-16ubuntu1) `15.2.0` en Linux (`infra-2026-2-proyecto-filtros`)
 
 ### 3.2. Comparaciones algorítmicas y de contención
 
-* **Gaussiano separable vs. directo $5 \times 5$ (1 hilo):** `[COMPLETAR: Tiempos de gaussiano vs gaussiano_directo]`
-* **Histograma privado alineado vs. compartido (`atomic`):** `[COMPLETAR: Tiempos de otsu vs otsu_compartido]`
+* **Gaussiano separable vs. directo $5 \times 5$ (1 hilo):** Con $1$ hilo sobre la imagen de $4096 \times 4096$, `gaussiano_directo` obtuvo una mediana de **`2168.1 ms`**, frente a **`1104.05 ms`** de la versión separable antes de la optimización por bloques (y **`901.431 ms`** tras aplicar el bloqueo en $X$). Factorizar el filtro en dos pasadas 1D reduce el trabajo aritmético de $25$ a $10$ multiplicaciones por píxel, recortando casi a la mitad el tiempo de ejecución.
+* **Histograma privado alineado vs. compartido (`atomic`):** `otsu_compartido` (con `#pragma omp atomic` sobre `hist_raw`) registró medianas de **`123.187 ms`** ($1$ hilo), **`75.826 ms`** ($2$ hilos), **`120.127 ms`** ($4$ hilos) y **`113.574 ms`** ($8$ hilos). En contraste, `otsu` con histogramas privados por hilo alineados a $64\text{ bytes}$ (`alignas(64)`) alcanzó **`23.1238 ms`** ($1$ hilo), **`15.1344 ms`** ($2$ hilos), **`11.228 ms`** ($4$ hilos) y **`17.6973 ms`** ($8$ hilos), evitando la serialización por contención atómica y el *false sharing*.
 
 ### 3.3. Tiempos, Speedup y Eficiencia ($p \in \{1, 2, 4, 8\}$)
 
@@ -64,13 +66,19 @@ Con base en los datos registrados en `mediciones/motor.csv` (mediana de 4 ejecuc
 
 | Filtro | $T(1)$ [ms] | $T(2)$ [ms] | $S(2)$ | $E(2)$ | $T(4)$ [ms] | $S(4)$ | $E(4)$ | $T(8)$ [ms] | $S(8)$ | $E(8)$ |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| `gaussiano` | - | - | - | - | - | - | - | - | - | - |
-| `sobel` | - | - | - | - | - | - | - | - | - | - |
-| `otsu` | - | - | - | - | - | - | - | - | - | - |
-| Cadena completa | - | - | - | - | - | - | - | - | - | - |
+| `gaussiano` | 901.431 | 585.155 | 1.54 | 0.77 | 564.037 | 1.60 | 0.40 | 562.247 | 1.60 | 0.20 |
+| `sobel` | 159.385 | 79.1341 | 2.01 | 1.01 | 77.3117 | 2.06 | 0.52 | 82.5031 | 1.93 | 0.24 |
+| `otsu` | 23.1238 | 15.1344 | 1.53 | 0.76 | 11.228 | 2.06 | 0.51 | 17.6973 | 1.31 | 0.16 |
+| Cadena completa (suma)| 1083.94 | 679.42 | 1.60 | 0.80 | 652.58 | 1.66 | 0.42 | 662.45 | 1.64 | 0.20 |
+
+* **Lectura de escalamiento:** Al pasar de $1$ a $2$ núcleos físicos (`sobel` alcanza $S(2) \approx 2.01$, $E(2) \approx 1.01$), el escalamiento es favorable. A partir de $4$ hilos (donde se agotan las $4$ CPUs lógicas / *Hyper-Threading* de los $2$ núcleos físicos) y especialmente con $8$ hilos (sobrecarga de hilos en una CPU de $2$ núcleos físicos y saturación del ancho de banda hacia memoria principal), la eficiencia cae y los tiempos se estabilizan o suben ligeramente.
+
+> **Nota sobre la cadena completa:** Como `./arnes` mide filtros individuales y `./motor` ejecuta cadenas (`gris,gaussiano,sobel,otsu`) sin cronómetro por corrida en consola, los valores de **Cadena completa (suma)** corresponden a la suma de las medianas de `gaussiano`, `sobel` y `otsu` en `mediciones/motor.csv` (sin incluir `gris` ni la sobrecarga de ejecución entre etapas de `./motor`).
 
 ### 3.4. Perfilado y optimización de localidad de caché
 
-* **Evidencia del perfilador:** `[COMPLETAR: Salida de perf stat o valgrind --tool=callgrind y análisis]`
-* **Optimización de localidad aplicada (antes y después):** `[COMPLETAR: Medición y explicación del cambio en acceso a memoria]`
+* **Evidencia del perfilador (`perf stat` y `valgrind --tool=callgrind`):** Al intentar usar `perf stat`, el contador `cpu-cycles:u` resultó `<not supported>` en el entorno, por lo que se empleó `valgrind --tool=callgrind --cache-sim=yes` sobre `gaussiano` ($1$ repetición). En la medición inicial (`callgrind_antes.out`), el programa acumuló `11,219,823,243` instrucciones (`Ir`), `33,047,693` fallos de lectura en caché de datos L1 (`D1mr`) y `7,959,600` fallos de lectura de último nivel (`DLmr`). El clon de la pasada vertical (`.omp_fn.1`) concentró el **`95.16%`** de los `D1mr` (`31,448,193`) y el **`80.12%`** de los `DLmr` (`6,377,524`) debido a los saltos verticales en el arreglo intermedio `temp`.
+* **Optimización de localidad aplicada (antes y después):** En `gaussiano_paralelo` (`motor/src/filtros.cpp`) se modificó la pasada vertical para recorrer por franjas horizontales de ancho `BLOQUE_X = 64` columnas (`x` en `[bx, x_fin)`), precalculando los índices recortados `y_m2..y_p2` por fila y reutilizando las líneas de caché cargadas en `temp` a través de las $5$ filas del kernel.
+  * **Tiempos de `gaussiano`:** `1104.05 ms` $\rightarrow$ **`901.431 ms`** ($1$ hilo), `886.422 ms` $\rightarrow$ **`585.155 ms`** ($2$ hilos), `699.734 ms` $\rightarrow$ **`564.037 ms`** ($4$ hilos) y `744.075 ms` $\rightarrow$ **`562.247 ms`** ($8$ hilos).
+  * **Fallos de caché en Callgrind (`callgrind_despues.out`):** `Ir` bajó de `11,219,823,243` a **`8,160,486,093`**, `D1mr` total bajó de `33,047,693` a **`8,153,356`** (y en `.omp_fn.1` bajó de `31,448,193` a **`6,553,864`**, pasando de `95.16%` a `80.38%` del total), mientras que `DLmr` total pasó de `7,959,600` a **`8,135,904`**. Aunque la pasada vertical sigue siendo el cuello de botella de memoria, el bloqueo en $X$ redujo drásticamente las fallas de caché L1 y aceleró la ejecución en todos los conteos de hilos.
 

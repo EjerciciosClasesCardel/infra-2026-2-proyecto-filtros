@@ -7,9 +7,11 @@ despachador que reparte el lote entre varios trabajadores.
 
 | Nombre completo | Código | Correo institucional |
 |---|---|---|
-|  |  |  |
-|  |  |  |
-|  |  |  |
+| Karen Vanessa Gomez Corrales | 2459501 |karen.vanessa.gomez@correounivalle.edu.co  |
+| Manuel Jesus Rosero |  |  rosero.manuel@correounivalle.edu.co|
+| Santiago Torres Rojas | 2380301 | santiago.torres.rojas@correounivalle.edu.co |
+| Nicolle Camila Hoyos Puin | 2380608 | nicolle.hoyos@correounivalle.edu.co |
+
 
 El informe está en [`docs/`](docs/).
 
