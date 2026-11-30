@@ -1,6 +1,8 @@
 #include "filtros.hpp"
 
 #include <stdexcept>
+#include <omp.h>
+#include <vector>
 
 Imagen gris_secuencial(const Imagen& e) {
     if (e.canales != 3) throw std::runtime_error("gris espera una imagen de tres canales");
@@ -98,10 +100,295 @@ Imagen sobel_paralelo(const Imagen&) {
     throw std::runtime_error("sobel: sin implementar");
 }
 
-Imagen otsu_secuencial(const Imagen&) {
-    throw std::runtime_error("otsu: sin implementar");
+
+// Umbral de Otsu: prueba los umbrales t = 0..254 y se queda con el que más
+// separa los píxeles en dos clases (fondo y objeto), medido con la varianza
+// entre clases. La salida es binaria: 0 si el píxel es <= t*, 255 si no
+Imagen otsu_secuencial(const Imagen& e) {
+    const Histograma h = histograma_secuencial(e);
+    const std::uint64_t n = static_cast<std::uint64_t>(e.ancho) * e.alto;
+
+    // Suma de todas las intensidades: la suma de v * h(v).
+    // Sirve para obtener la media de la clase 1 sin volver a recorrer el histograma en cada umbral
+    std::uint64_t suma_total = 0;
+    for (int v = 0; v < 256; ++v) suma_total += static_cast<std::uint64_t>(v) * h[v];
+
+    // Barrido de los umbrales t = 0 .. 254.
+    std::uint64_t cuenta0 = 0;  // píxeles con nivel <= t (clase 0)
+    std::uint64_t suma0 = 0;    // suma de sus intensidades
+    double mejor_varianza = -1.0;
+    int umbral = 0;
+    for (int t = 0; t < 255; ++t) {
+        cuenta0 += h[t];
+        suma0 += static_cast<std::uint64_t>(t) * h[t];
+        if (cuenta0 == 0 || cuenta0 == n) continue;  // una clase vacía no cuenta
+
+        const double w0 = static_cast<double>(cuenta0) / static_cast<double>(n);
+        const double w1 = 1.0 - w0;
+        const double mu0 = static_cast<double>(suma0) / static_cast<double>(cuenta0);
+        const double mu1 = static_cast<double>(suma_total - suma0) / static_cast<double>(n - cuenta0);
+        const double varianza = w0 * w1 * (mu0 - mu1) * (mu0 - mu1);
+
+        if (varianza > mejor_varianza) {  // ">" estricto: en empate gana el primer t
+            mejor_varianza = varianza;
+            umbral = t;
+        }
+    }
+    
+    // Binarizar: fondo (<= umbral) a 0, objeto (> umbral) a 255
+    Imagen s;
+    s.ancho = e.ancho;
+    s.alto = e.alto;
+    s.canales = 1;
+    s.datos.resize(static_cast<std::size_t>(e.ancho) * e.alto);
+    for (int y = 0; y < e.alto; ++y) {
+        for (int x = 0; x < e.ancho; ++x) {
+            const bool fondo = static_cast<int>(e.en(x, y, 0)) <= umbral;
+            s.poner(x, y, 0, static_cast<std::uint8_t>(fondo ? 0 : 255));
+        }
+    }
+    return s;
 }
 
-Imagen otsu_paralelo(const Imagen&) {
-    throw std::runtime_error("otsu: sin implementar");
+Imagen otsu_paralelo(const Imagen& e) {
+    // Se paralelizan dos partes: el histograma (una reducción, con histogramas
+    // privados) y la binarización final (un map). El barrido de los 255 umbrales
+    // se deja secuencial: es mínimo frente al recorrido de millones de píxeles,
+    // así que repartirlo no aporta nada (Ley de Amdahl).
+    const Histograma h = histograma_paralelo(e);
+    const std::uint64_t n = static_cast<std::uint64_t>(e.ancho) * e.alto;
+
+    std::uint64_t suma_total = 0;
+    for (int v = 0; v < 256; ++v) suma_total += static_cast<std::uint64_t>(v) * h[v];
+
+    std::uint64_t cuenta0 = 0;
+    std::uint64_t suma0 = 0;
+    double mejor_varianza = -1.0;
+    int umbral = 0;
+    for (int t = 0; t < 255; ++t) {
+        cuenta0 += h[t];
+        suma0 += static_cast<std::uint64_t>(t) * h[t];
+        if (cuenta0 == 0 || cuenta0 == n) continue;
+
+        const double w0 = static_cast<double>(cuenta0) / static_cast<double>(n);
+        const double w1 = 1.0 - w0;
+        const double mu0 = static_cast<double>(suma0) / static_cast<double>(cuenta0);
+        const double mu1 = static_cast<double>(suma_total - suma0) / static_cast<double>(n - cuenta0);
+        const double varianza = w0 * w1 * (mu0 - mu1) * (mu0 - mu1);
+
+        if (varianza > mejor_varianza) {
+            mejor_varianza = varianza;
+            umbral = t;
+        }
+    }
+
+    Imagen s;
+    s.ancho = e.ancho;
+    s.alto = e.alto;
+    s.canales = 1;
+    s.datos.resize(static_cast<std::size_t>(e.ancho) * e.alto);
+    
+    // Binarizar es un map: cada píxel de salida depende solo del de entrada.
+    #pragma omp parallel for schedule(static)
+    for (int y = 0; y < e.alto; ++y) {
+        for (int x = 0; x < e.ancho; ++x) {
+            const bool fondo = static_cast<int>(e.en(x, y, 0)) <= umbral;
+            s.poner(x, y, 0, static_cast<std::uint8_t>(fondo ? 0 : 255));
+        }
+    }
+    return s;
+}
+
+
+// Histograma secuencial: h[v] es cuántos píxeles de la imagen valen exactamente
+// v. Es la versión de referencia: las paralelas deben dar el mismo resultado.
+// Solo acepta imágenes de un canal (escala de grises).
+Histograma histograma_secuencial(const Imagen& e) {
+    if (e.canales != 1) throw std::runtime_error("histograma espera una imagen de un canal");
+    Histograma h{};  // las llaves vacías ponen los 256 contadores en cero
+    for (int y = 0; y < e.alto; ++y) {
+        for (int x = 0; x < e.ancho; ++x) {
+             // El valor del píxel (0 a 255) es el índice de su contador
+            ++h[static_cast<std::size_t>(e.en(x, y, 0))];
+        }
+    }
+    return h;
+}
+
+
+// Ecualización: reparte los niveles de gris para que el histograma acumulado
+// quede lo más parejo posible, lo que sube el contraste de una imagen apagada.
+// Implementa O = redondeo( (c(I) - cmin) / (N - cmin) * 255 )
+Imagen ecualizar_secuencial(const Imagen& e) {
+    const Histograma h = histograma_secuencial(e);
+    const std::uint64_t n = static_cast<std::uint64_t>(e.ancho) * e.alto;
+
+    // Acumulado c(v) = píxeles con nivel <= v, y cmin = el primer acumulado
+    // distinto de cero (el del nivel más oscuro que existe en la imagen)
+    std::array<std::uint64_t, 256> c{};
+    std::uint64_t acumulado = 0;
+    std::uint64_t cmin = 0;
+    for (int v = 0; v < 256; ++v) {
+        acumulado += h[v];
+        c[v] = acumulado;
+        if (cmin == 0 && acumulado != 0) cmin = acumulado;
+    }
+
+    // Imagen de un solo tono: N - cmin sería cero y no hay nada que  repartir. Se devuelve igual
+    if (n == cmin) return e;
+
+    // Tabla de conversión: nivel de entrada -> nivel de salida. Se calcula una vez por nivel
+    // (256 veces) y no una vez por píxel (millones de veces)
+    std::array<std::uint8_t, 256> tabla{};
+    for (int v = 0; v < 256; ++v) {
+        if (c[v] >= cmin) {
+            const double t = static_cast<double>(c[v] - cmin) / static_cast<double>(n - cmin) * 255.0;
+            tabla[v] = static_cast<std::uint8_t>(redondear(t));
+        }
+    }
+    
+    // Cada píxel de salida es la tabla aplicada al de entrada
+    Imagen s = e;
+    for (int y = 0; y < e.alto; ++y) {
+        for (int x = 0; x < e.ancho; ++x) {
+            s.poner(x, y, 0, tabla[static_cast<std::size_t>(e.en(x, y, 0))]);
+        }
+    }
+    return s;
+}
+
+
+// Histograma paralelo con un acumulador COMPARTIDO. Solo sirve para comparar.
+// Los hilos se reparten las filas, pero todos incrementan el mismo arreglo de 256 contadores
+Histograma histograma_paralelo_atomic(const Imagen& e) {
+    if (e.canales != 1) throw std::runtime_error("histograma espera una imagen de un canal");
+    Histograma h{};
+    
+    #pragma omp parallel for schedule(static)
+    for (int y = 0; y < e.alto; ++y) {
+        for (int x = 0; x < e.ancho; ++x) {
+            std::uint8_t valor = e.en(x, y, 0);
+            // El cuello de botella: todos los hilos pelean por este ++
+            #pragma omp atomic
+            h[valor]++;
+        }
+    }
+    return h;
+}
+
+
+// Histograma paralelo con un histograma PRIVADO por hilo, sin relleno. Cada hilo
+// cuenta solo en el suyo (no hay contención ni atomic) y al final se suman.
+// Los histogramas quedan uno tras otro en memoria: solo la línea de caché de la
+// frontera entre dos histogramas vecinos puede ser compartida por dos hilos.
+Histograma histograma_paralelo_sin_relleno(const Imagen& e) {
+    if (e.canales != 1) throw std::runtime_error("histograma espera una imagen de un canal");
+    
+    const int num_hilos = omp_get_max_threads();
+    
+    // Sin relleno: solo el arreglo de 256 contadores por hilo.
+    std::vector<Histograma> privados(num_hilos);
+    
+    #pragma omp parallel
+    {
+        int id = omp_get_thread_num();  // 0, 1, 2... un número distinto por hilo
+        #pragma omp for schedule(static)
+        for (int y = 0; y < e.alto; ++y) {
+            for (int x = 0; x < e.ancho; ++x) {
+                std::uint8_t valor = e.en(x, y, 0);
+                privados[id][valor]++;  
+            }
+        }
+    }
+    
+    // Suma final, secuencial: num_hilos * 256 sumas, un costo despreciable
+    Histograma resultado{};
+    for (int id = 0; id < num_hilos; ++id) {
+        for (int v = 0; v < 256; ++v) {
+            resultado[v] += privados[id][v];
+        }
+    }
+    return resultado;
+}
+
+
+// Histograma paralelo PRIVADO CON RELLENO. Igual que el anterior, pero cada
+// histograma lleva 64 bytes de relleno (una línea de caché completa), así que el
+// final de uno y el comienzo del siguiente nunca caen en la misma línea de
+// caché: dos hilos no pueden provocar false sharing.
+Histograma histograma_paralelo(const Imagen& e) {
+    if (e.canales != 1) throw std::runtime_error("histograma espera una imagen de un canal");
+    
+    const int num_hilos = omp_get_max_threads();
+    
+    // Estructura con relleno. El arreglo 'pad' fuerza que cada histograma
+    // ocupe una línea de caché completa (o más).
+    struct HistPrivado {
+        Histograma hist;
+        char pad[64]; 
+    };
+    
+    // Vector con un histograma por hilo
+    std::vector<HistPrivado> privados(num_hilos);
+    
+    #pragma omp parallel
+    {
+        int id = omp_get_thread_num();
+        
+        // Cada hilo llena SOLO su histograma privado. Cero contención.
+        #pragma omp for schedule(static)
+        for (int y = 0; y < e.alto; ++y) {
+            for (int x = 0; x < e.ancho; ++x) {
+                std::uint8_t valor = e.en(x, y, 0);
+                privados[id].hist[valor]++;
+            }
+        }
+    }
+    
+    // Suma final (región secuencial). Es rápida porque son solo 256*n_hilos operaciones.
+    Histograma resultado{};
+    for (int id = 0; id < num_hilos; ++id) {
+        for (int v = 0; v < 256; ++v) {
+            resultado[v] += privados[id].hist[v];
+        }
+    }
+    return resultado;
+}
+
+// Ecualización paralela. Tres partes: (1) el histograma es una reducción y se
+// hace con histogramas privados; (2) la tabla son solo 256 entradas y se
+// calcula secuencial; (3) aplicar la tabla es un map: cada píxel de salida
+// depende solo del de entrada, así que se reparte por filas.
+Imagen ecualizar_paralelo(const Imagen& e) {
+    const Histograma h = histograma_paralelo(e);
+    const std::uint64_t n = static_cast<std::uint64_t>(e.ancho) * e.alto;
+
+    std::array<std::uint64_t, 256> c{};
+    std::uint64_t acumulado = 0;
+    std::uint64_t cmin = 0;
+    for (int v = 0; v < 256; ++v) {
+        acumulado += h[v];
+        c[v] = acumulado;
+        if (cmin == 0 && acumulado != 0) cmin = acumulado;
+    }
+
+    if (n == cmin) return e;
+
+    std::array<std::uint8_t, 256> tabla{};
+    for (int v = 0; v < 256; ++v) {
+        if (c[v] >= cmin) {
+            const double t = static_cast<double>(c[v] - cmin) / static_cast<double>(n - cmin) * 255.0;
+            tabla[v] = static_cast<std::uint8_t>(redondear(t));
+        }
+    }
+
+    Imagen s = e;
+    // Reparto por filas: cada hilo aplica la tabla a su banda de filas.
+    #pragma omp parallel for schedule(static)
+    for (int y = 0; y < e.alto; ++y) {
+        for (int x = 0; x < e.ancho; ++x) {
+            s.poner(x, y, 0, tabla[static_cast<std::size_t>(e.en(x, y, 0))]);
+        }
+    }
+    return s;
 }

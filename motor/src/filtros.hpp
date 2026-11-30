@@ -2,6 +2,8 @@
 #define FILTROS_HPP
 
 #include "imagen.hpp"
+#include <array>
+#include <cstdint>
 
 // Escala de grises con la ponderación BT.601. Entra un PPM de color y sale
 // un PGM de un canal. Cada píxel de salida depende solo del píxel de entrada
@@ -24,8 +26,40 @@ Imagen sobel_secuencial(const Imagen& e);
 Imagen sobel_paralelo(const Imagen& e);
 
 // Umbral de Otsu: busca el umbral que maximiza la varianza entre clases del
-// histograma y binariza con él.
+// histograma y binariza con él
 Imagen otsu_secuencial(const Imagen& e);
 Imagen otsu_paralelo(const Imagen& e);
+
+// Histograma: cuántos píxeles tiene la imagen en cada nivel de gris (0 a 255).
+// Los contadores son enteros, así el resultado no depende del orden en que
+// los hilos cuenten los píxeles.
+using Histograma = std::array<std::uint64_t, 256>;
+
+//  Entra una imagen de un canal
+Histograma histograma_secuencial(const Imagen& e);
+
+// Ecualización del histograma: redistribuye las intensidades para que el
+// histograma acumulado quede lo más parejo posible y suba el contraste.
+// Entrada y salida de un canal.
+Imagen ecualizar_secuencial(const Imagen& e);
+
+// Versiones paralelas del histograma. Las tres dan exactamente el mismo
+// resultado que histograma_secuencial; solo cambia cómo se reparten el trabajo:
+
+// - atomic: un único arreglo compartido, protegido con #pragma omp atomic.
+//   Solo sirve para comparar: todos los hilos pelean por los mismos contadores.
+Histograma histograma_paralelo_atomic(const Imagen& e);
+
+// - sin_relleno: un histograma por hilo y suma al final. Los histogramas
+//   quedan uno tras otro en memoria, sin separación.
+Histograma histograma_paralelo_sin_relleno(const Imagen& e);
+
+// - histograma_paralelo: igual, pero con 64 bytes de relleno entre histogramas
+//   para que dos hilos no escriban en la misma línea de caché. Es la que usan
+//   ecualizar_paralelo y otsu_paralelo.
+Histograma histograma_paralelo(const Imagen& e);
+
+// Ecualización paralela: histograma privado y aplicación de la tabla por filas
+Imagen ecualizar_paralelo(const Imagen& e);
 
 #endif
