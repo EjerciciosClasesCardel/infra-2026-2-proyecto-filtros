@@ -1,269 +1,308 @@
-# Arquitectura del servicio
+# 01 · Arquitectura del servicio
 
-El servicio tiene tres piezas con responsabilidades separadas: el **motor** en
-C++ hace todo el cómputo de imágenes, el **trabajador** lo expone por HTTP sin
-implementar filtros y el **despachador** reparte el lote y es el único que toca
-el almacenamiento compartido.
+## 1. Visión general
+
+El servicio procesa por lotes imágenes sin compresión: **PPM `P6`** (3 canales) y
+**PGM `P5`** (1 canal). La arquitectura separa en tres componentes la
+**computación** (replicable) del **almacenamiento** (único), de modo que escalar el
+cálculo no obligue a coordinar el acceso a disco.
+
+## 2. Componentes
+
+| Componente | Contenido | Responsabilidad | Estado | ¿Monta almacenamiento? |
+|---|---|---|---|---|
+| **Trabajador** | Motor C++17 + OpenMP (`motor/`) y una capa HTTP delgada en Python (`trabajador/`) | Recibe una imagen y una cadena de filtros, ejecuta el motor y devuelve el resultado | Sin estado | **No** |
+| **Despachador** | Programa en Python (`despachador/`) | Lee el lote, reparte imágenes con concurrencia configurable, recoge las salidas y reporta el throughput | Mantiene el progreso del lote | **Sí** (único) |
+| **Almacenamiento** | Volumen con `entrada/` y `salida/` | Conserva el lote de entrada y los resultados | Persistente | Solo el despachador lo monta |
+
+### 2.1 Trabajador
+
+- El procesamiento de imagen ocurre **únicamente en el binario C++** (`motor`). Python no
+  procesa píxeles ni usa librerías externas de imagen.
+- La capa Python lanza `motor <filtros> - -`: la imagen entra por `stdin` y el
+  resultado sale por `stdout` (`leer_flujo` / `escribir_flujo`), **sin archivos temporales**.
+- Ante una cadena de filtros inválida o desconocida el motor escribe `motor: <motivo>`
+  en `stderr` y sale con código distinto de `0`; la capa Python lo traduce en un error de la petición.
+- `motor --salud` imprime `motor ok hilos=<N>` y sale con código `0`; se usa como comprobación de vida.
+- No guarda estado entre peticiones ni declara volúmenes. Cualquier réplica puede atender cualquier imagen.
+- Este commit fija la estructura (`motor_cli.py`, `servidor.py`) y la ruta `GET /salud`; el contrato de
+  `POST /procesar` se define en el punto 5.2.
+
+### 2.2 Despachador
+
+Es el único que conoce el lote. Su lógica (concurrencia configurable, recogida de
+salidas y reporte de throughput) se implementa en el punto 5.3; aquí solo se fija su rol.
+
+### 2.3 Almacenamiento
+
+Volumen con dos carpetas: `entrada/` (lote de imágenes) y `salida/` (resultados). Se monta **solo** en el despachador.
+
+## 3. Interacción
 
 ```mermaid
 flowchart LR
-    E[("entrada/")] --> D[despachador]
-    D -->|"POST /procesar"| T1[trabajador 1]
-    D -->|"POST /procesar"| T2[trabajador 2]
-    D -->|"..."| TN[trabajador N]
-    T1 --> M1[motor C++ + OpenMP]
-    T2 --> M2[motor C++ + OpenMP]
-    TN --> MN[motor C++ + OpenMP]
-    D --> S[("salida/")]
-    D --> C[("mediciones/servicio.csv")]
+    subgraph ALM["Almacenamiento (volumen)"]
+        E[("entrada/")]
+        S[("salida/")]
+    end
+    D["Despachador<br/>(Python)"]
+    subgraph TR["Trabajadores replicables (sin estado)"]
+        T1["Trabajador 1<br/>HTTP + motor C++"]
+        T2["Trabajador 2<br/>HTTP + motor C++"]
+        TN["Trabajador N<br/>HTTP + motor C++"]
+    end
+    E -->|"lee el lote"| D
+    D -->|"escribe resultados"| S
+    D -->|"imagen + filtros"| T1
+    D -->|"imagen + filtros"| T2
+    D -->|"imagen + filtros"| TN
+    T1 -->|"imagen procesada"| D
+    T2 -->|"imagen procesada"| D
+    TN -->|"imagen procesada"| D
 ```
 
-La regla de oro es que **solo el despachador monta `entrada/`, `salida/` y
-`mediciones/`**. Los trabajadores reciben la imagen por el cuerpo de la
-petición y la devuelven por el cuerpo de la respuesta; no leen ni escriben
-archivos del lote. Así el lote no depende de que todos los contenedores
-compartan un volumen, y escalar trabajadores no multiplica los accesos al
-disco.
-
-## 1. El motor
-
-El motor es el binario `motor` que se compila en `motor/`. Toda la lógica de
-filtros está en C++ y no se duplica en Python:
-
-- recibe una cadena de filtros separados por comas y una imagen PPM/PGM;
-- aplica la cadena en orden y escribe la imagen resultante;
-- cada filtro tiene versión secuencial y versión OpenMP;
-- `--secuencial` fuerza la versión de un hilo, útil para verificar que las dos
-  versiones producen los mismos bytes;
-- `--salud` imprime `motor ok hilos=N` y termina con código 0. El trabajador
-  lo usa en `/readyz` para comprobar que el binario arranca y que OpenMP
-  responde.
-
-Para el servicio se añadió el modo de **entrada y salida estándar**:
-
-```console
-$ cat entrada.ppm | ./motor gris,gaussiano,sobel,otsu - - > salida.pgm
+```mermaid
+sequenceDiagram
+    participant A as Almacenamiento
+    participant D as Despachador
+    participant T as Trabajador
+    participant M as motor (C++)
+    D->>A: leer entrada/img_k
+    D->>T: petición HTTP (imagen, filtros)
+    T->>M: stdin = imagen, args = filtros
+    M-->>T: stdout = imagen procesada
+    T-->>D: respuesta HTTP (imagen procesada)
+    D->>A: escribir salida/img_k
 ```
 
-Con `-` en la entrada y en la salida, el motor lee de `stdin` y escribe en
-`stdout`. Es lo que permite que el trabajador sea una capa fina: no necesita
-archivos temporales, no necesita un volumen y no puede dejar basura en el
-contenedor. La lectura y la escritura de PPM/PGM están en
-`motor/src/imagen.cpp` (`leer_flujo` y `escribir_flujo`).
+Cada petición es independiente: el trabajador no necesita saber a qué lote pertenece la imagen ni qué se procesó antes.
 
-La cadena por defecto del servicio es `gris,gaussiano,sobel,otsu`: entra un
-PPM de color y sale un PGM binario. Los detalles de los filtros, las tablas
-$T(p)$, $S(p)$ y $E(p)$ y la optimización de localidad están en
-[02-motor.md](./02-motor.md).
+## 4. Por qué solo el despachador monta el almacenamiento
 
-## 2. El trabajador
+1. **Réplicas sin coordinación.** Un trabajador no comparte estado ni archivos con otro, así que se puede añadir o quitar
+   réplicas sin protocolos de bloqueo ni nombres de archivo únicos.
+2. **Sin contención de disco.** Un solo proceso accede al volumen; los trabajadores solo reciben y devuelven bytes por red.
+3. **Fallos y reintentos simples.** Como el trabajador es una función pura de (imagen, filtros), si una petición falla el
+   despachador la reenvía a cualquier otra réplica.
+4. **Menor superficie.** Los trabajadores no ven el lote completo ni pueden modificar salidas ajenas.
 
-El trabajador está en `trabajador/app.py` y usa solo la biblioteca estándar de
-Python: `http.server.ThreadingHTTPServer` para atender peticiones y
-`subprocess` para ejecutar el motor. No usa Flask, no usa `requests` y no
-importa ninguna biblioteca de procesamiento de imágenes.
+## 5. Modelo de cotas (referencia para las mediciones)
 
-### 2.1 Contrato HTTP
+Una imagen sin compresión ocupa $S_{P6} = 3WH + \varepsilon$ bytes (color) o $S_{P5} = WH + \varepsilon$ (grises), con
+$\varepsilon$ el tamaño de la cabecera. Sea $c$ la concurrencia del despachador, $R$ el número de réplicas, $m$ las
+peticiones simultáneas que atiende cada réplica y $\bar t$ el tiempo medio de servicio de una imagen. El throughput
+máximo está acotado por
 
-| Método y ruta | Cuerpo | Respuesta | Cabeceras |
-|---|---|---|---|
-| `POST /procesar?filtros=...` | PPM o PGM binario | Imagen procesada (`Content-Type: application/octet-stream`) | `X-Tiempo-Ms`, `X-Hilos`, `X-Filtros` |
-| `GET /healthz` | — | `200 ok` | — |
-| `GET /readyz` | — | `200 listo hilos=N` si el motor responde; `503` si no | `X-Hilos` |
-| Otros métodos o rutas | — | `404` si la ruta no existe, `501` si el método no está implementado | — |
+$$X \le \frac{\min(c,\; R\,m)}{\bar t}$$
 
-- Si la petición no trae `?filtros=`, se usa `FILTROS_POR_DEFECTO`.
-- `X-Tiempo-Ms` es el tiempo de pared dentro del motor, sin contar la espera
-  por un turno ni la lectura del cuerpo. Se escribe con tres decimales.
-- `X-Hilos` es el número de hilos de OpenMP que reportó `motor --salud` al
-  arrancar el trabajador.
-- `X-Filtros` repite la cadena aplicada, para que el cliente pueda registrar
-  qué se ejecutó.
+Como el motor ya paraleliza con OpenMP, con $h$ hilos por réplica y $P$ núcleos disponibles conviene mantener $R \cdot h \le P$
+para no sobresuscribir la CPU. Estas cotas se contrastarán con las mediciones en `mediciones/`.
 
-Ejemplo con `curl` (en el entorno de desarrollo no está instalado, pero el
-contrato es el mismo que usa el despachador):
+## 6. Contrato HTTP del trabajador
 
-```console
-$ curl -sS -D - --data-binary @entrada.ppm \
-    'http://trabajador:8000/procesar?filtros=gris,gaussiano,sobel,otsu' \
-    -o salida.pgm
-HTTP/1.1 200 OK
-Content-Type: application/octet-stream
-X-Tiempo-Ms: 12.345
-X-Hilos: 2
-X-Filtros: gris,gaussiano,sobel,otsu
-```
+Cada trabajador escucha en el puerto `PUERTO` (por defecto `8000`) y expone tres rutas. Las imágenes viajan en crudo y
+los mensajes de error son texto plano UTF-8.
 
-### 2.2 Códigos de error
-
-| Código | Cuándo |
-|---:|---|
-| `400` | El motor rechaza la petición: filtro desconocido, cadena que no se puede aplicar o imagen inválida. |
-| `411` | Falta `Content-Length`. |
-| `413` | El cuerpo supera `TAMANO_MAXIMO` (64 MiB por defecto). |
-| `503` | El trabajador está ocupado y no consigue un turno, o `/readyz` no puede ejecutar el motor. |
-| `504` | El motor excede `TIEMPO_MAXIMO`. |
-| `500` | No se puede ejecutar el motor o termina de forma anormal. |
-
-El trabajador no decide qué filtros existen: se lo pregunta al motor. Si el
-motor devuelve un error de validación, el trabajador lo traduce a `400` y
-devuelve el mensaje del motor. Así la lista de filtros válidos vive en un solo
-sitio, el C++.
-
-### 2.3 Concurrencia y control de carga
-
-`ThreadingHTTPServer` atiende varias peticiones a la vez, pero cada una lanza un
-proceso `motor` que usa OpenMP. Para no crear más procesos de los que el
-contenedor puede sostener, el trabajador tiene un semáforo con
-`MAXIMO_EN_VUELO` turnos:
-
-```text
-peticiones HTTP concurrentes
-        │
-        ▼
-  semáforo MAXIMO_EN_VUELO
-        │
-        ▼
-  un proceso motor por petición
-        │
-        ▼
-  OMP_NUM_THREADS hilos por proceso
-```
-
-El producto `MAXIMO_EN_VUELO × OMP_NUM_THREADS` es la cantidad de hilos que un
-trabajador puede ocupar. En Compose se usa `MAXIMO_EN_VUELO=2` y
-`OMP_NUM_THREADS=1`. En Kubernetes se usa `MAXIMO_EN_VUELO=1` y
-`OMP_NUM_THREADS=2`, porque el contenedor tiene un límite de CPU más ajustado.
-Las dos combinaciones usan dos hilos por trabajador y evitan que el
-planificador del sistema operativo tenga que repartir decenas de procesos.
-
-`MAXIMO_EN_VUELO` no es un límite de peticiones TCP: las conexiones que esperan
-turno quedan vivas y el cliente recibe la respuesta cuando les toca. Si la
-espera supera `TIEMPO_ESPERA` (30 s por defecto), el trabajador responde `503`
-para que el despachador reintente en otro trabajador.
-
-### 2.4 Sin estado y sin disco
-
-El trabajador no guarda nada entre peticiones:
-
-- no escribe archivos: la imagen entra por `stdin` del motor y sale por
-  `stdout`;
-- no usa el volumen del lote;
-- no cachea resultados;
-- cualquier trabajador puede atender cualquier imagen.
-
-Eso es lo que hace que un Service de Kubernetes pueda repartir peticiones sin
-afinidad y que Compose pueda escalar horizontalmente sin cambiar el
-despachador.
-
-## 3. El despachador
-
-El despachador está en `despachador/despachador.py` y también usa solo la
-biblioteca estándar: `concurrent.futures.ThreadPoolExecutor` para tener varias
-peticiones en vuelo, `http.client` para hablar con los trabajadores y `csv`
-para el registro.
-
-### 3.1 Flujo del lote
-
-1. Lee los archivos `.ppm` de `ENTRADA` en orden alfabético.
-2. Si no hay ninguno, genera el lote con el binario C++ `generar`. Por defecto
-   son 64 imágenes de 1024x1024; la semilla de cada imagen cambia el patrón
-   para que no sean idénticas. La generación no se cuenta en el tiempo del
-   pipeline.
-3. Resuelve el nombre del servicio de trabajadores a una o varias URLs.
-4. Envía las imágenes con un grupo de `CONCURRENCIA` hilos. Cada petición
-   lleva `Content-Type: application/octet-stream`, `Content-Length` y
-   `Connection: close`.
-5. Recibe la imagen procesada, decide la extensión por la cabecera (`P6` →
-   `.ppm`, `P5` → `.pgm`) y la escribe en `SALIDA` con el mismo nombre base.
-6. Mide el tiempo de pared desde que empieza a enviar hasta que termina de
-   escribir todas las salidas, y añade una fila a `CSV_SERVICIO`:
-
-   ```csv
-   entorno,trabajadores,concurrencia,imagenes,segundos
-   local,4,8,64,0.443
-   ```
-
-El CSV se abre en modo append; si no existe, escribe la cabecera. El
-despachador imprime además la fila y el throughput en su salida estándar, para
-que `kubectl logs` sea suficiente aunque no se pueda copiar el PVC.
-
-### 3.2 Reparto entre trabajadores
-
-El despachador no habla con un trabajador concreto: recibe una lista de URLs y
-las recorre en orden circular con un candado. La lista se construye de dos
-formas:
-
-- **Compose:** el nombre `trabajador` resuelve a las IPs de todas las réplicas.
-  El despachador llama a `socket.getaddrinfo` y arma una URL por IP. Con
-  `--scale trabajador=4` hay cuatro IPs y el reparto es explícito.
-- **Kubernetes:** el Service `trabajador` es de tipo `ClusterIP`, así que el
-  nombre resuelve a una sola IP virtual. kube-proxy reparte las conexiones
-  entre los pods. Para que el reparto no quede pegado a una conexión larga, el
-  despachador pide `Connection: close`; cada petición es una conexión nueva.
-
-La lista se puede forzar con `TRABAJADOR_URLS` (separada por comas). Es lo que
-usan las pruebas locales sin Docker, donde no hay un DNS de Compose:
-
-```console
-$ TRABAJADOR_URLS=http://127.0.0.1:18011,http://127.0.0.1:18012 \
-    python3 despachador/despachador.py
-```
-
-En la configuración normal no hace falta: `TRABAJADOR_URL` vale
-`http://trabajador:8000`, que es el nombre que usan Compose y Kubernetes.
-
-### 3.3 Tolerancia a fallos
-
-- Los errores `4xx` no se reintentan: un filtro desconocido o una imagen
-  inválida no se arreglan repitiendo.
-- Los errores de conexión y los `5xx` se reintentan hasta `REINTENTOS` veces
-  con espera exponencial acotada a 2 s. Cada reintento elige la siguiente URL.
-- Antes de empezar a enviar, el despachador espera a que el nombre del servicio
-  resuelva. Si los trabajadores aún no están listos, la espera se reintenta.
-- Si una imagen falla definitivamente, el despachador informa el error, no
-  escribe el CSV de esa corrida y termina con código 1. El Job de Kubernetes
-  lo marca como fallido y `aplicar.sh` muestra los logs.
-
-### 3.4 Por qué el despachador es el único con volúmenes
-
-El despachador lee el lote, genera el lote si hace falta, escribe las salidas y
-agrega el CSV. Es el único que necesita el volumen. Los trabajadores no lo
-montan, y esa es la garantía de que no hay dos procesos escribiendo el mismo
-archivo ni un trabajador leyendo una imagen a medio escribir.
-
-En Compose el despachador corre con el UID/GID del usuario local
-(`user: "${UID:-1000}:${GID:-1000}"`) para que los archivos de los bind mounts
-queden con el dueño correcto. En Kubernetes el Job usa `runAsUser: 1000` y
-`fsGroup: 1000` sobre el PVC, para no correr como root. El trabajador corre
-siempre con un UID no privilegiado y con el sistema de archivos de solo
-lectura.
-
-## 4. Elección de tecnologías
-
-| Pieza | Tecnología | Motivo |
+| Método y ruta | Función | Respuesta correcta |
 |---|---|---|
-| Cómputo | C++17 + OpenMP | Es el requisito del proyecto y permite medir $T(p)$, $S(p)$ y $E(p)$ sin la sobrecarga de un intérprete. |
-| Trabajador | Python 3 + `http.server` | La capa HTTP es delgada; no necesita framework ni dependencias externas. |
-| Despachador | Python 3 + `concurrent.futures` + `http.client` | Permite tener varias peticiones en vuelo y controlar el reparto con la biblioteca estándar. |
-| Empaquetado | Docker multi-stage | El motor se compila en una etapa con `gcc` y la imagen final solo lleva el binario, Python y `libgomp1`. |
-| Local | Docker Compose | Un comando levanta trabajadores y despachador; `--scale` cambia el número de réplicas. |
-| Nube | Kubernetes/GKE | Deployment con 3 réplicas, Service ClusterIP, ConfigMap, PVC y Job. |
+| `POST /procesar?filtros=<f1,f2,...>` | Aplica la cadena de filtros a la imagen del cuerpo | `200`, `application/octet-stream`, imagen resultante en crudo |
+| `GET /healthz` | *Liveness*: el proceso está vivo (no consulta el motor) | `200` |
+| `GET /readyz` | *Readiness*: el binario `motor` existe y `motor --salud` termina con código `0` | `200` si está listo, `503` si no |
+| `GET /salud` | Alias **obsoleto** de `/readyz`, conservado por compatibilidad con 5.1 | igual que `/readyz` |
 
-## 5. Configuración compartida
+### 6.1 `POST /procesar`
 
-Los mismos nombres de variable se usan en Compose y en Kubernetes:
+**Petición**
 
-| Variable | Quién la lee | Efecto |
-|---|---|---|
-| `OMP_NUM_THREADS` | motor (OpenMP) | Hilos por proceso. |
-| `MAXIMO_EN_VUELO` | trabajador | Procesos `motor` simultáneos por trabajador. |
-| `FILTROS_POR_DEFECTO` / `FILTROS` | trabajador / despachador | Cadena de filtros. |
-| `CONCURRENCIA` | despachador | Peticiones en vuelo. |
-| `IMAGENES`, `ANCHO`, `ALTO` | despachador | Lote a generar si la entrada está vacía. |
-| `TRABAJADOR_URL` / `TRABAJADOR_URLS` | despachador | Destino del reparto. |
-| `TRABAJADORES` | despachador | Número de réplicas para la fila del CSV. |
-| `ENTRADA`, `SALIDA`, `CSV_SERVICIO` | despachador | Rutas del almacenamiento. |
+- Parámetro de consulta `filtros` (obligatorio, único, no vacío): nombres separados por comas y sin espacios, por ejemplo
+  `?filtros=gris,gaussiano,sobel,otsu`. Un parámetro ausente (incluida la forma errónea `?filtros gris,...`, que no contiene `=`),
+  vacío, repetido o con otro nombre se rechaza con `400`.
+- `Content-Type: application/octet-stream`.
+- `Content-Length` obligatorio. El servidor lee **exactamente** esos bytes y no admite `Transfer-Encoding`.
+- Cuerpo: imagen PPM `P6` o PGM `P5` sin compresión.
 
-El detalle de los valores usados en cada entorno y las instrucciones de
-ejecución están en [03-despliegue.md](./03-despliegue.md).
+**Respuesta `200 OK`**
+
+| Cabecera | Significado |
+|---|---|
+| `Content-Type: application/octet-stream` | El cuerpo es la imagen resultante en crudo |
+| `X-Tiempo-Ms` | Tiempo de pared de la ejecución del motor en milisegundos (decimal con tres cifras). Incluye el arranque del proceso y la E/S por pipes, y excluye el tiempo HTTP |
+| `X-Hilos` | Hilos OpenMP con los que corre el motor (valor `hilos=<N>` de `motor --salud`, que respeta `OMP_NUM_THREADS`) |
+
+**Códigos de estado**
+
+| Código | Causa |
+|---|---|
+| `200` | Imagen procesada |
+| `400` | `filtros` ausente, vacío, repetido, desconocido o mal formado; filtro desconocido o incompatible con los canales de la imagen (p. ej. `sobel` sobre color); cuerpo vacío o incompleto; imagen que no es `P5`/`P6` o que el motor rechaza |
+| `404` / `405` | Ruta inexistente / método no permitido (cabecera `Allow`) |
+| `408` | El cliente no envió el cuerpo a tiempo |
+| `411` | Falta `Content-Length` o se usó `Transfer-Encoding` |
+| `413` | Imagen mayor que `MAX_IMAGEN_BYTES` (por defecto 64 MiB); se decide por la cabecera, sin leer el cuerpo |
+| `415` | `Content-Type` distinto de `application/octet-stream` |
+| `500` | Fallo interno del motor (señal, código inesperado, sin salida) |
+| `503` | Motor ausente o no ejecutable |
+| `504` | El motor superó `MOTOR_TIMEOUT_S` (por defecto 60 s) |
+
+El motor señala la entrada inválida con el código de salida `1` y un mensaje en `stderr`; el trabajador lo traduce en `400`
+y reenvía el motivo en el cuerpo. La validez de cada filtro y de su orden la decide únicamente el motor.
+
+```mermaid
+flowchart TD
+    A["POST /procesar"] --> B{"consulta válida:<br/>filtros presente, único y no vacío"}
+    B -- "no" --> E400["400"]
+    B -- "sí" --> C{"Content-Type<br/>octet-stream"}
+    C -- "no" --> E415["415"]
+    C -- "sí" --> D{"Content-Length"}
+    D -- "ausente" --> E411["411"]
+    D -- "0 o mal formado" --> E400b["400"]
+    D -- "excede el máximo" --> E413["413"]
+    D -- "válido" --> F["leer exactamente N bytes"]
+    F --> G{"cuerpo completo<br/>y número mágico P5/P6"}
+    G -- "no" --> E400c["400"]
+    G -- "sí" --> H["ejecutar motor con la cadena de filtros"]
+    H --> I{"resultado"}
+    I -- "código 0" --> OK["200 + X-Tiempo-Ms + X-Hilos"]
+    I -- "código 1 con motivo" --> E400d["400"]
+    I -- "tiempo agotado" --> E504["504"]
+    I -- "motor ausente" --> E503["503"]
+    I -- "otro fallo" --> E500["500"]
+```
+
+### 6.2 Sondas
+
+- **`/healthz`** responde `200` mientras el proceso Python atienda peticiones. No consulta el motor, para que un fallo del
+  binario no provoque reinicios innecesarios del proceso.
+- **`/readyz`** ejecuta `motor --salud`: responde `200` solo si el binario existe y termina con código `0`; en otro caso `503`.
+  El `HEALTHCHECK` de la imagen usa esta ruta.
+
+### 6.3 Por qué la imagen viaja en crudo y no en JSON con base64
+
+Una imagen sin compresión ocupa $S = 3WH + \varepsilon$ bytes (`P6`) o $S = WH + \varepsilon$ (`P5`). Base64 codifica cada
+grupo de 3 bytes en 4 caracteres:
+
+$$S_{b64} = 4\left\lceil \frac{S}{3} \right\rceil \approx \frac{4}{3}\,S$$
+
+es decir, un **33 % más de bytes**. Para una imagen `P6` de $4000 \times 3000$ píxeles, $S = 36\,000\,000$ B y
+$S_{b64} = 48\,000\,000$ B: se transmiten 12 MB adicionales por petición, y otros tantos en la respuesta. Además:
+
+1. **Coste de CPU:** codificar y decodificar es $O(S)$ por petición y por sentido, trabajo que no aporta nada al filtrado.
+2. **Memoria:** el *parser* JSON debe materializar la cadena completa y luego decodificarla, con copias extra de decenas de megabytes por petición.
+3. **Límites tempranos:** con `Content-Length` el trabajador conoce el tamaño antes de leer y puede responder `413` sin consumir el cuerpo.
+4. **Cadena directa:** el cuerpo HTTP se entrega tal cual al `stdin` del motor y la salida de `stdout` vuelve tal cual, sin transformaciones intermedias.
+5. **Formato natural:** PPM y PGM ya son flujos binarios autodescritos, y `application/octet-stream` los transporta sin envoltorio.
+
+## 7. Reparto del lote (despachador)
+
+### 7.1 Resolución del destino sin acoplarse al número de réplicas
+
+El despachador envía **todas** las peticiones a una única URL base, `URL_TRABAJADOR` (por defecto `http://trabajador:8000`).
+No conoce cuántos trabajadores existen ni sus direcciones: el nombre `trabajador` lo resuelve la capa de red (DNS interno de
+Docker Compose o un `Service` de Kubernetes), que elige la réplica. Cambiar $R$ no exige tocar el código del despachador.
+
+La columna `trabajadores` del CSV es una **etiqueta declarada** por quien lanza el experimento (`TRABAJADORES`); no interviene
+en el enrutamiento.
+
+Cada petición abre una **conexión nueva** (`Connection: close`). Con conexiones persistentes, cada hilo quedaría fijado a una
+réplica mientras viva su conexión y, con $c$ pequeño, el reparto sería desigual. Con conexión por petición la elección ocurre
+en cada imagen. El coste del establecimiento TCP es despreciable frente al tiempo de servicio $\bar t$ de una imagen de varios MB.
+
+```mermaid
+flowchart LR
+    subgraph ALM["Almacenamiento (montado solo en el despachador)"]
+        E[("entrada/")]
+        S[("salida/")]
+        M[("mediciones/servicio.csv")]
+    end
+    subgraph D["Despachador"]
+        L["lee el lote"]
+        P["pool de c hilos"]
+        R["resumen y fila CSV"]
+    end
+    N{{"URL_TRABAJADOR<br/>nombre de servicio"}}
+    subgraph TR["Trabajadores (R réplicas, sin estado)"]
+        T1["Trabajador 1"]
+        T2["Trabajador 2"]
+        TN["Trabajador R"]
+    end
+    E --> L --> P
+    P -->|"POST /procesar"| N
+    N --> T1
+    N --> T2
+    N --> TN
+    T1 -->|"imagen procesada"| P
+    T2 -->|"imagen procesada"| P
+    TN -->|"imagen procesada"| P
+    P -->|"escribe cada salida"| S
+    P --> R --> M
+```
+
+### 7.2 Concurrencia configurable
+
+El despachador usa un `ThreadPoolExecutor` con `CONCURRENCIA` $= c$ hilos (por defecto 4). Cada hilo lee una imagen, la envía,
+espera la respuesta y escribe la salida. Esas esperas son de entrada/salida (disco y socket) y liberan el GIL: Python no
+calcula píxeles, solo mueve bytes.
+
+Con $c$ peticiones siempre en vuelo y sin tiempo de reflexión, la ley de Little da
+
+$$X = \frac{c}{W}$$
+
+donde $X$ es el throughput y $W$ la latencia media por imagen medida por el despachador. Mientras $c \le R\,m$ (con $m$ las
+peticiones simultáneas que atiende cada réplica, ver sección 5), $W \approx \bar t$ y $X$ crece con $c$. Al superar $R\,m$ las
+peticiones esperan en cola, $W$ crece y $X$ se satura en $R\,m/\bar t$. El tiempo del lote es $T \approx N/X$ más un término
+de cola, de a lo sumo $c$ imágenes al final.
+
+### 7.3 Ciclo del lote
+
+1. **Preparación** (`PREPARAR_LOTE`). En `auto`, si `entrada/` no tiene imágenes, genera `LOTE_IMAGENES` (64 por defecto) de
+   $1024 \times 1024$ con semillas $0 \dots N-1$ (`img_0000.ppm …`), usando `generar`. Nunca sobrescribe imágenes existentes; con
+   `solo` completa las que falten y termina.
+2. **Espera**. Consulta `GET /readyz` hasta recibir `200` (máximo `ESPERA_LISTO_S`).
+3. **Reparto**. Envía cada imagen con `POST /procesar?filtros=<cadena>` (`FILTROS`, por defecto `gris,gaussiano,sobel,otsu`).
+4. **Salida**. Escribe cada resultado en `salida/` con el nombre de la entrada y extensión `.pgm` o `.ppm` según el número mágico
+   de la respuesta, mediante archivo temporal oculto y `rename`, de modo que no queden archivos a medias.
+5. **Reporte**. Imprime el resumen (imágenes, segundos, throughput, latencia, `X-Tiempo-Ms` medio y `X-Hilos`) y anexa una fila a
+   `mediciones/servicio.csv`.
+
+```mermaid
+sequenceDiagram
+    participant H as Hilo del despachador
+    participant A as Almacenamiento
+    participant R as Red (nombre de servicio)
+    participant T as Trabajador
+    H->>A: leer entrada/img_k
+    H->>R: POST /procesar?filtros=... (conexión nueva)
+    R->>T: reenvía a una réplica
+    alt HTTP 200
+        T-->>H: imagen + X-Tiempo-Ms + X-Hilos
+        H->>A: escribir salida/img_k
+    else error de red o 502/503/504
+        T-->>H: fallo transitorio
+        H->>R: reintento (otra conexión, espera exponencial)
+    else 400 o 500
+        T-->>H: fallo determinista, sin reintento
+    end
+```
+
+### 7.4 Fallos y reintentos
+
+Como el trabajador no tiene estado, repetir una petición es seguro. Se reintenta (`REINTENTOS`, por defecto 2, con espera
+exponencial) ante error de red y estados `502`, `503` y `504`. Un `400` o un `500` es determinista y no se reintenta.
+
+Si alguna imagen falla definitivamente, el despachador termina con código `1` y **no registra** la fila en el CSV, para que un
+lote incompleto no contamine las mediciones.
+
+### 7.5 `mediciones/servicio.csv`
+
+Una fila por lote completado sin fallos. El archivo se crea con cabecera si no existe y se anexa si existe.
+
+| Columna | Significado |
+|---|---|
+| `entorno` | Etiqueta del entorno de ejecución (`ENTORNO`: `local`, `compose`, `gke`…) |
+| `trabajadores` | Número de réplicas declarado (`TRABAJADORES`) |
+| `concurrencia` | $c$, valor de `CONCURRENCIA` |
+| `imagenes` | Imágenes procesadas con éxito, $N$ |
+| `segundos` | Tiempo de pared del lote: desde el envío de la primera imagen hasta la escritura de la última salida; incluye E/S de disco y excluye la preparación del lote y la espera a `/readyz` |
+
+El throughput es $X = \texttt{imagenes}/\texttt{segundos}$. Con las filas de distintos $R$ se calculan la aceleración
+$S(R) = X(R)/X(1)$ y la eficiencia $E(R) = S(R)/R$, que se analizan en el apartado de resultados.
