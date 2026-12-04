@@ -1,0 +1,10 @@
+.git
+docs
+mediciones
+**/__pycache__
+**/*.pyc
+motor/motor
+motor/comparar
+motor/generar
+motor/arnes
+**/build
