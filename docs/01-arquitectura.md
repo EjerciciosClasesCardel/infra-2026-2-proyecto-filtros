@@ -191,3 +191,118 @@ $S_{b64} = 48\,000\,000$ B: se transmiten 12 MB adicionales por petición, y otr
 3. **Límites tempranos:** con `Content-Length` el trabajador conoce el tamaño antes de leer y puede responder `413` sin consumir el cuerpo.
 4. **Cadena directa:** el cuerpo HTTP se entrega tal cual al `stdin` del motor y la salida de `stdout` vuelve tal cual, sin transformaciones intermedias.
 5. **Formato natural:** PPM y PGM ya son flujos binarios autodescritos, y `application/octet-stream` los transporta sin envoltorio.
+
+## 7. Reparto del lote (despachador)
+
+### 7.1 Resolución del destino sin acoplarse al número de réplicas
+
+El despachador envía **todas** las peticiones a una única URL base, `URL_TRABAJADOR` (por defecto `http://trabajador:8000`).
+No conoce cuántos trabajadores existen ni sus direcciones: el nombre `trabajador` lo resuelve la capa de red (DNS interno de
+Docker Compose o un `Service` de Kubernetes), que elige la réplica. Cambiar $R$ no exige tocar el código del despachador.
+
+La columna `trabajadores` del CSV es una **etiqueta declarada** por quien lanza el experimento (`TRABAJADORES`); no interviene
+en el enrutamiento.
+
+Cada petición abre una **conexión nueva** (`Connection: close`). Con conexiones persistentes, cada hilo quedaría fijado a una
+réplica mientras viva su conexión y, con $c$ pequeño, el reparto sería desigual. Con conexión por petición la elección ocurre
+en cada imagen. El coste del establecimiento TCP es despreciable frente al tiempo de servicio $\bar t$ de una imagen de varios MB.
+
+```mermaid
+flowchart LR
+    subgraph ALM["Almacenamiento (montado solo en el despachador)"]
+        E[("entrada/")]
+        S[("salida/")]
+        M[("mediciones/servicio.csv")]
+    end
+    subgraph D["Despachador"]
+        L["lee el lote"]
+        P["pool de c hilos"]
+        R["resumen y fila CSV"]
+    end
+    N{{"URL_TRABAJADOR<br/>nombre de servicio"}}
+    subgraph TR["Trabajadores (R réplicas, sin estado)"]
+        T1["Trabajador 1"]
+        T2["Trabajador 2"]
+        TN["Trabajador R"]
+    end
+    E --> L --> P
+    P -->|"POST /procesar"| N
+    N --> T1
+    N --> T2
+    N --> TN
+    T1 -->|"imagen procesada"| P
+    T2 -->|"imagen procesada"| P
+    TN -->|"imagen procesada"| P
+    P -->|"escribe cada salida"| S
+    P --> R --> M
+```
+
+### 7.2 Concurrencia configurable
+
+El despachador usa un `ThreadPoolExecutor` con `CONCURRENCIA` $= c$ hilos (por defecto 4). Cada hilo lee una imagen, la envía,
+espera la respuesta y escribe la salida. Esas esperas son de entrada/salida (disco y socket) y liberan el GIL: Python no
+calcula píxeles, solo mueve bytes.
+
+Con $c$ peticiones siempre en vuelo y sin tiempo de reflexión, la ley de Little da
+
+$$X = \frac{c}{W}$$
+
+donde $X$ es el throughput y $W$ la latencia media por imagen medida por el despachador. Mientras $c \le R\,m$ (con $m$ las
+peticiones simultáneas que atiende cada réplica, ver sección 5), $W \approx \bar t$ y $X$ crece con $c$. Al superar $R\,m$ las
+peticiones esperan en cola, $W$ crece y $X$ se satura en $R\,m/\bar t$. El tiempo del lote es $T \approx N/X$ más un término
+de cola, de a lo sumo $c$ imágenes al final.
+
+### 7.3 Ciclo del lote
+
+1. **Preparación** (`PREPARAR_LOTE`). En `auto`, si `entrada/` no tiene imágenes, genera `LOTE_IMAGENES` (64 por defecto) de
+   $1024 \times 1024$ con semillas $0 \dots N-1$ (`img_0000.ppm …`), usando `generar`. Nunca sobrescribe imágenes existentes; con
+   `solo` completa las que falten y termina.
+2. **Espera**. Consulta `GET /readyz` hasta recibir `200` (máximo `ESPERA_LISTO_S`).
+3. **Reparto**. Envía cada imagen con `POST /procesar?filtros=<cadena>` (`FILTROS`, por defecto `gris,gaussiano,sobel,otsu`).
+4. **Salida**. Escribe cada resultado en `salida/` con el nombre de la entrada y extensión `.pgm` o `.ppm` según el número mágico
+   de la respuesta, mediante archivo temporal oculto y `rename`, de modo que no queden archivos a medias.
+5. **Reporte**. Imprime el resumen (imágenes, segundos, throughput, latencia, `X-Tiempo-Ms` medio y `X-Hilos`) y anexa una fila a
+   `mediciones/servicio.csv`.
+
+```mermaid
+sequenceDiagram
+    participant H as Hilo del despachador
+    participant A as Almacenamiento
+    participant R as Red (nombre de servicio)
+    participant T as Trabajador
+    H->>A: leer entrada/img_k
+    H->>R: POST /procesar?filtros=... (conexión nueva)
+    R->>T: reenvía a una réplica
+    alt HTTP 200
+        T-->>H: imagen + X-Tiempo-Ms + X-Hilos
+        H->>A: escribir salida/img_k
+    else error de red o 502/503/504
+        T-->>H: fallo transitorio
+        H->>R: reintento (otra conexión, espera exponencial)
+    else 400 o 500
+        T-->>H: fallo determinista, sin reintento
+    end
+```
+
+### 7.4 Fallos y reintentos
+
+Como el trabajador no tiene estado, repetir una petición es seguro. Se reintenta (`REINTENTOS`, por defecto 2, con espera
+exponencial) ante error de red y estados `502`, `503` y `504`. Un `400` o un `500` es determinista y no se reintenta.
+
+Si alguna imagen falla definitivamente, el despachador termina con código `1` y **no registra** la fila en el CSV, para que un
+lote incompleto no contamine las mediciones.
+
+### 7.5 `mediciones/servicio.csv`
+
+Una fila por lote completado sin fallos. El archivo se crea con cabecera si no existe y se anexa si existe.
+
+| Columna | Significado |
+|---|---|
+| `entorno` | Etiqueta del entorno de ejecución (`ENTORNO`: `local`, `compose`, `gke`…) |
+| `trabajadores` | Número de réplicas declarado (`TRABAJADORES`) |
+| `concurrencia` | $c$, valor de `CONCURRENCIA` |
+| `imagenes` | Imágenes procesadas con éxito, $N$ |
+| `segundos` | Tiempo de pared del lote: desde el envío de la primera imagen hasta la escritura de la última salida; incluye E/S de disco y excluye la preparación del lote y la espera a `/readyz` |
+
+El throughput es $X = \texttt{imagenes}/\texttt{segundos}$. Con las filas de distintos $R$ se calculan la aceleración
+$S(R) = X(R)/X(1)$ y la eficiencia $E(R) = S(R)/R$, que se analizan en el apartado de resultados.
