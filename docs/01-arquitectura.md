@@ -98,10 +98,96 @@ $$X \le \frac{\min(c,\; R\,m)}{\bar t}$$
 Como el motor ya paraleliza con OpenMP, con $h$ hilos por réplica y $P$ núcleos disponibles conviene mantener $R \cdot h \le P$
 para no sobresuscribir la CPU. Estas cotas se contrastarán con las mediciones en `mediciones/`.
 
-## 6. Construcción local del trabajador
+## 6. Contrato HTTP del trabajador
 
-```bash
-docker build -f trabajador/Dockerfile -t ipd-trabajador .
-docker run --rm ipd-trabajador motor --salud      # motor ok hilos=N
-docker run --rm -p 8000:8000 ipd-trabajador       # GET /salud
+Cada trabajador escucha en el puerto `PUERTO` (por defecto `8000`) y expone tres rutas. Las imágenes viajan en crudo y
+los mensajes de error son texto plano UTF-8.
+
+| Método y ruta | Función | Respuesta correcta |
+|---|---|---|
+| `POST /procesar?filtros=<f1,f2,...>` | Aplica la cadena de filtros a la imagen del cuerpo | `200`, `application/octet-stream`, imagen resultante en crudo |
+| `GET /healthz` | *Liveness*: el proceso está vivo (no consulta el motor) | `200` |
+| `GET /readyz` | *Readiness*: el binario `motor` existe y `motor --salud` termina con código `0` | `200` si está listo, `503` si no |
+| `GET /salud` | Alias **obsoleto** de `/readyz`, conservado por compatibilidad con 5.1 | igual que `/readyz` |
+
+### 6.1 `POST /procesar`
+
+**Petición**
+
+- Parámetro de consulta `filtros` (obligatorio, único, no vacío): nombres separados por comas y sin espacios, por ejemplo
+  `?filtros=gris,gaussiano,sobel,otsu`. Un parámetro ausente (incluida la forma errónea `?filtros gris,...`, que no contiene `=`),
+  vacío, repetido o con otro nombre se rechaza con `400`.
+- `Content-Type: application/octet-stream`.
+- `Content-Length` obligatorio. El servidor lee **exactamente** esos bytes y no admite `Transfer-Encoding`.
+- Cuerpo: imagen PPM `P6` o PGM `P5` sin compresión.
+
+**Respuesta `200 OK`**
+
+| Cabecera | Significado |
+|---|---|
+| `Content-Type: application/octet-stream` | El cuerpo es la imagen resultante en crudo |
+| `X-Tiempo-Ms` | Tiempo de pared de la ejecución del motor en milisegundos (decimal con tres cifras). Incluye el arranque del proceso y la E/S por pipes, y excluye el tiempo HTTP |
+| `X-Hilos` | Hilos OpenMP con los que corre el motor (valor `hilos=<N>` de `motor --salud`, que respeta `OMP_NUM_THREADS`) |
+
+**Códigos de estado**
+
+| Código | Causa |
+|---|---|
+| `200` | Imagen procesada |
+| `400` | `filtros` ausente, vacío, repetido, desconocido o mal formado; filtro desconocido o incompatible con los canales de la imagen (p. ej. `sobel` sobre color); cuerpo vacío o incompleto; imagen que no es `P5`/`P6` o que el motor rechaza |
+| `404` / `405` | Ruta inexistente / método no permitido (cabecera `Allow`) |
+| `408` | El cliente no envió el cuerpo a tiempo |
+| `411` | Falta `Content-Length` o se usó `Transfer-Encoding` |
+| `413` | Imagen mayor que `MAX_IMAGEN_BYTES` (por defecto 64 MiB); se decide por la cabecera, sin leer el cuerpo |
+| `415` | `Content-Type` distinto de `application/octet-stream` |
+| `500` | Fallo interno del motor (señal, código inesperado, sin salida) |
+| `503` | Motor ausente o no ejecutable |
+| `504` | El motor superó `MOTOR_TIMEOUT_S` (por defecto 60 s) |
+
+El motor señala la entrada inválida con el código de salida `1` y un mensaje en `stderr`; el trabajador lo traduce en `400`
+y reenvía el motivo en el cuerpo. La validez de cada filtro y de su orden la decide únicamente el motor.
+
+```mermaid
+flowchart TD
+    A["POST /procesar"] --> B{"consulta válida:<br/>filtros presente, único y no vacío"}
+    B -- "no" --> E400["400"]
+    B -- "sí" --> C{"Content-Type<br/>octet-stream"}
+    C -- "no" --> E415["415"]
+    C -- "sí" --> D{"Content-Length"}
+    D -- "ausente" --> E411["411"]
+    D -- "0 o mal formado" --> E400b["400"]
+    D -- "excede el máximo" --> E413["413"]
+    D -- "válido" --> F["leer exactamente N bytes"]
+    F --> G{"cuerpo completo<br/>y número mágico P5/P6"}
+    G -- "no" --> E400c["400"]
+    G -- "sí" --> H["ejecutar motor con la cadena de filtros"]
+    H --> I{"resultado"}
+    I -- "código 0" --> OK["200 + X-Tiempo-Ms + X-Hilos"]
+    I -- "código 1 con motivo" --> E400d["400"]
+    I -- "tiempo agotado" --> E504["504"]
+    I -- "motor ausente" --> E503["503"]
+    I -- "otro fallo" --> E500["500"]
 ```
+
+### 6.2 Sondas
+
+- **`/healthz`** responde `200` mientras el proceso Python atienda peticiones. No consulta el motor, para que un fallo del
+  binario no provoque reinicios innecesarios del proceso.
+- **`/readyz`** ejecuta `motor --salud`: responde `200` solo si el binario existe y termina con código `0`; en otro caso `503`.
+  El `HEALTHCHECK` de la imagen usa esta ruta.
+
+### 6.3 Por qué la imagen viaja en crudo y no en JSON con base64
+
+Una imagen sin compresión ocupa $S = 3WH + \varepsilon$ bytes (`P6`) o $S = WH + \varepsilon$ (`P5`). Base64 codifica cada
+grupo de 3 bytes en 4 caracteres:
+
+$$S_{b64} = 4\left\lceil \frac{S}{3} \right\rceil \approx \frac{4}{3}\,S$$
+
+es decir, un **33 % más de bytes**. Para una imagen `P6` de $4000 \times 3000$ píxeles, $S = 36\,000\,000$ B y
+$S_{b64} = 48\,000\,000$ B: se transmiten 12 MB adicionales por petición, y otros tantos en la respuesta. Además:
+
+1. **Coste de CPU:** codificar y decodificar es $O(S)$ por petición y por sentido, trabajo que no aporta nada al filtrado.
+2. **Memoria:** el *parser* JSON debe materializar la cadena completa y luego decodificarla, con copias extra de decenas de megabytes por petición.
+3. **Límites tempranos:** con `Content-Length` el trabajador conoce el tamaño antes de leer y puede responder `413` sin consumir el cuerpo.
+4. **Cadena directa:** el cuerpo HTTP se entrega tal cual al `stdin` del motor y la salida de `stdout` vuelve tal cual, sin transformaciones intermedias.
+5. **Formato natural:** PPM y PGM ya son flujos binarios autodescritos, y `application/octet-stream` los transporta sin envoltorio.

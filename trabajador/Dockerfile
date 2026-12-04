@@ -34,8 +34,9 @@ ENV PYTHONUNBUFFERED=1 \
 USER trabajador
 EXPOSE 8000
 
+# Disponibilidad real: el motor debe estar presente y responder (GET /readyz).
 HEALTHCHECK --interval=10s --timeout=3s --start-period=3s --retries=3 \
-  CMD ["python", "-c", "import os,urllib.request;urllib.request.urlopen('http://127.0.0.1:%s/salud'%os.environ['PUERTO'],timeout=3)"]
+  CMD ["python", "-c", "import os,urllib.request;urllib.request.urlopen('http://127.0.0.1:%s/readyz'%os.environ['PUERTO'],timeout=3)"]
 
 # Solo CMD (sin ENTRYPOINT) para poder ejecutar `docker run … motor --salud`.
 CMD ["python", "servidor.py"]
