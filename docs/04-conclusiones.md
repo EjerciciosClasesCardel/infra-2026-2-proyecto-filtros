@@ -8,8 +8,7 @@ Este archivo resume el estado del proyecto hasta la sección 7 del enunciado:
 - la arquitectura del servicio, con su trabajador y su despachador;
 - el despliegue local con Docker Compose y el despliegue en GKE.
 
-GitHub Actions y SonarQube todavía no están implementados. Del despliegue en
-GKE falta registrar el gasto real del crédito (ver §4).
+GitHub Actions y SonarQube todavía no están implementados.
 
 ## 1. Los filtros y su corrección
 
@@ -131,10 +130,11 @@ disco.
 
 ## 4. Limitaciones y trabajo pendiente
 
-- **Gasto del crédito en GKE.** El clúster se midió y se eliminó (evidencia en
-  `mediciones/evidencias/eliminacion-cluster.txt`), pero el gasto real de la
-  facturación de GCP todavía no se registró: el tablero actualiza con horas de
-  retraso. No se estima otro valor.
+- **Gasto en GKE: USD 0.25** según el tablero de facturación (Compute Engine
+  0.16, Kubernetes Engine 0.05, Networking 0.03), consultado el mismo día. El
+  tablero actualiza con horas de retraso, así que la cifra podría ajustarse
+  después. El clúster se eliminó (evidencia en
+  `mediciones/evidencias/eliminacion-cluster.txt`).
 - **`cluster.sh` completo no se ejecutó con las correcciones finales.** El permiso
   de Artifact Registry y las redes autorizadas se aplicaron a mano en la
   ejecución real y luego se incorporaron al script.
@@ -166,4 +166,4 @@ de Compose y alcanza 57 imágenes/s con 4 trabajadores frente a 24 con uno. En
 GKE, los mismos componentes con 3 réplicas detrás de un `Service` dan 48.8
 imágenes/s frente a 20.3 con una réplica (speedup 2.41), sin reescribir la
 aplicación: la separación entre cómputo, transporte y almacenamiento se
-trasladó tal cual. Queda pendiente registrar el gasto real del crédito.
+trasladó tal cual, con un gasto de USD 0.25 en el tablero de facturación.

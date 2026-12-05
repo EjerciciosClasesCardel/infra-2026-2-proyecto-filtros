@@ -10,7 +10,7 @@ sin medir lo dice.
 | Imágenes del trabajador y del despachador (`Dockerfile`) | Hecho y construido |
 | Presupuesto de CPU por réplica (`OMP_NUM_THREADS`, `MAX_EN_VUELO`) | Hecho y probado |
 | `deploy/local/docker-compose.yml` y medición con 1 y 4 trabajadores | Hecho y medido (§4) |
-| Manifiestos y scripts de `deploy/nube/` | Desplegados y medidos en GKE con 1 y 3 réplicas (§5); clúster eliminado. **Gasto real pendiente** (el tablero de facturación aún no lo muestra) |
+| Manifiestos y scripts de `deploy/nube/` | Desplegados y medidos en GKE con 1 y 3 réplicas (§5); clúster eliminado. Gasto en el tablero de facturación: USD 0.25 (§5.5) |
 
 ## 1. Imágenes
 
@@ -322,9 +322,8 @@ Las cifras de GKE están en §5.5.
 **Estado:** los manifiestos se validaron primero en un clúster local de `kind`
 y luego se desplegaron en GKE, donde se midió el lote con 1 y 3 réplicas (§5.5).
 El clúster se eliminó al terminar y la verificación de que no queda nada está en
-`mediciones/evidencias/eliminacion-cluster.txt`. **El gasto real del crédito
-sigue pendiente**: el tablero de facturación de GCP actualiza sus datos con
-horas de retraso y la cifra se registra en §5.5 cuando aparezca.
+`mediciones/evidencias/eliminacion-cluster.txt`. El gasto, tomado del tablero de
+facturación de GCP, se registra en §5.5.
 
 ### 5.1 Qué hay en `deploy/nube/`
 
@@ -514,14 +513,28 @@ réplica para cuando importe la latencia de una sola imagen o el lote no llene
 las réplicas. **Esto último no se midió en GKE**: en ninguna corrida se varió
 `OMP_NUM_THREADS`.
 
-**Gasto del crédito.** _Pendiente de registrar._ El clúster existió unos 35
-minutos (creado hacia las 02:41 y borrado desde las 03:13 hora local del
-5 de diciembre de 2026, aproximado a partir de las marcas de las salidas),
-con 3 nodos `e2-standard-4`, un Cloud NAT y 3 discos de 30 GB. Un intento
-anterior, que falló sin crear ninguna VM, dejó un clúster en estado `ERROR` unos
-11 minutos antes de borrarse. El valor real, tomado de Facturación → Informes
-filtrado por el proyecto `filter-cloud`, se agrega aquí cuando el tablero lo
-muestre. No se estima otro valor.
+**Gasto del crédito.** Según el tablero de facturación de GCP, el proyecto
+`filter-cloud` (número 284132076646) acumuló un costo por uso de **USD 0.25**,
+consultado el 5 de diciembre de 2026, el mismo día de la medición:
+
+| Servicio | USD |
+|---|---:|
+| Compute Engine | 0.16 |
+| Kubernetes Engine | 0.05 |
+| Networking | 0.03 |
+| **Total del tablero** | **0.25** |
+
+Los tres renglones suman 0.24 y el total es 0.25, por redondeo de cada servicio a
+centavos. El tablero de GCP actualiza sus datos con horas de retraso, así que
+esta cifra es la que mostraba al consultarlo y podría ajustarse después; se
+registra tal cual, sin estimar otro valor. El clúster existió unos 35 minutos
+(creado hacia las 02:41 y borrado desde las 03:13 hora local, aproximado a
+partir de las marcas de las salidas), con 3 nodos `e2-standard-4`, un Cloud NAT
+y 3 discos de 30 GB. Un intento anterior, que falló sin crear ninguna VM, dejó
+un clúster en estado `ERROR` unos 11 minutos antes de borrarse. Frente al
+presupuesto de USD 50 por estudiante (el equipo dispone de entre 150 y 200), el
+gasto fue de apenas **0.5 %** de un solo cupo ($0.25/50$). La cifra es del
+tablero y no distingue si se aplicó algún crédito.
 
 **Apagado.** La orden fue `bash deploy/nube/cluster.sh eliminar`, que ejecutó
 (registro completo en `mediciones/evidencias/eliminacion-cluster.txt`, inicio

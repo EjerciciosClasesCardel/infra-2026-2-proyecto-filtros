@@ -182,4 +182,4 @@ la medición local:
 | GKE | 3 | 1.311 s | 48.82 | 2.41 |
 
 Las máquinas son distintas, así que se comparan las tendencias y no las cifras
-absolutas. El gasto real del crédito está pendiente de registrar.
+absolutas. El gasto del despliegue en el tablero de facturación fue de USD 0.25.
