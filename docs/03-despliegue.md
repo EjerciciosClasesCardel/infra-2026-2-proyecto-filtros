@@ -11,7 +11,7 @@ sin medir lo dice.
 | Presupuesto de CPU por réplica (`OMP_NUM_THREADS`, `MAX_EN_VUELO`) | Hecho y probado |
 | `deploy/local/docker-compose.yml` y medición con 1 y 4 trabajadores | Hecho y medido (§4) |
 | Flujo de GitHub Actions (`.github/workflows/ci-cd.yml`) | Ejecutado en GitHub: pruebas, publicación de imágenes y rama «clúster apagado» verificadas (§6.6). Verificada también la corrida con el clúster encendido: acceso por DNS, permisos y `rollout status` (§6.6) |
-| SonarQube (`sonar-project.properties`, `calidad/`, `.github/workflows/calidad.yml`) | Análisis local ejecutado antes y después de corregir 2 hallazgos de Kubernetes (§7); C++ no lo analiza la edición Community; el flujo de GitHub (contenedor dentro del ejecutor) escrito y probado en local, sin ejecutar en GitHub |
+| SonarQube (`sonar-project.properties`, `calidad/`, `.github/workflows/calidad.yml`) | Análisis local ejecutado antes y después de corregir 2 hallazgos de Kubernetes (§7); C++ no lo analiza la edición Community; el flujo de GitHub (contenedor dentro del ejecutor) ejecutado en GitHub, corrida `47557697725` (§7.6) |
 | Manifiestos y scripts de `deploy/nube/` | Desplegados y medidos en GKE con 1 y 3 réplicas y con 1, 2 y 3 hilos por réplica (§5.5 y §5.6); clúster eliminado tras cada sesión. Gasto: USD 0.25 la primera sesión; la segunda, pendiente (§5.5) |
 
 ## 1. Imágenes
@@ -992,8 +992,23 @@ El código de Python y de C++ **no cambió**; solo los manifiestos. Aun así, se
 El servidor local usa unos 2 GB de memoria mientras corre y el análisis dura unos 14 s; no toca
 Google Cloud. Las dos imágenes ocupan unos 3.9 GB en disco (`docker rmi` las quita).
 
-**Sin verificar:** el flujo `calidad.yml` está escrito y su ruta (contenedor, escáner, exportación y
-resumen) se probó en local con las mismas imágenes, pero **todavía no se ejecutó en GitHub**; el
-ejecutor aporta lo que no se puede comprobar aquí (memoria disponible y arranque de Elasticsearch).
-Cuando corra, su evidencia es el resumen de la ejecución y el artefacto `evidencia-sonar`.
+**Corrida en GitHub.** El flujo `calidad.yml` se ejecutó en GitHub tras fusionar el punto 9 a `main`
+(corrida `47557697725`, commit `1494ed107cfe2e6ac009922a3827f2f179e86d26`, ejecutor `ubuntu-24.04`):
+
+| Paso | Resultado según el registro de la corrida |
+|---|---|
+| `vm.max_map_count=262144` | Aplicado |
+| Descarga y arranque de `sonarqube:community` (digest fijado) | SonarQube listo a los ~40 s del `up` (`Communicating with SonarQube Community Build 26.12.0`) |
+| Escáner `sonar-scanner-cli` (digest fijado) con `sonar-project.properties` | `ANALYSIS SUCCESSFUL`; 7/7 archivos de Python, 6/6 manifiestos de Kubernetes y 2 Dockerfiles analizados; 7.2 s |
+| Exportación de la evidencia y apagado del contenedor | Archivos `ci-*.json` escritos; contenedor y red eliminados |
+| Artefacto `evidencia-sonar` | Subido: 5 archivos (4 JSON y el registro), 6715 bytes, 30 días de retención |
+
+El registro de la corrida **no** incluye el contenido del resumen del trabajo ni el de los JSON, así
+que las cifras de §7.3 salen de la ejecución local; la de GitHub confirma que el mismo procedimiento
+corre de punta a punta en el ejecutor, sin secretos y sin Google Cloud. El análisis duró en total
+poco más de 1 minuto y medio, desde el `up` hasta la exportación. Aviso del escáner: `Retrieving only
+language associated files` para el análisis de texto y secretos (inofensivo; no cambia el resultado).
+
+**Sin verificar:** el contenido del resumen (la tabla de medidas y la lista de hallazgos) y de los JSON
+del artefacto de esa corrida no se contrastó con los de la ejecución local.
 Además, `cognitive_complexity` total del proyecto es 127 y no se atendió.

@@ -179,7 +179,7 @@ disco.
   uso y falta de límite de disco efímero). La edición Community **no analiza C++**, así que el
   motor queda sin análisis de Sonar y se controla solo con `-Wall -Wextra -Werror` y las
   pruebas byte a byte. Queda abierto `python:S5332` (HTTP sin TLS entre pods, aceptado por ser
-  tráfico interno `ClusterIP`). El flujo `calidad.yml`, que repite el análisis con el contenedor dentro del ejecutor de GitHub, está escrito y probado en local pero no se ha ejecutado en GitHub.
+  tráfico interno `ClusterIP`). El flujo `calidad.yml`, que repite el análisis con el contenedor dentro del ejecutor de GitHub, se ejecutó en GitHub (corrida `47557697725`, [03-despliegue.md](./03-despliegue.md) §7.6), sin secretos y con la evidencia como artefacto.
 - **Dos máquinas distintas.** Las mediciones del motor (Ryzen 5 4600G, WSL2) y
   las del servicio (Ryzen 5 5500U, Ubuntu nativo) salen de equipos diferentes;
   sus cifras absolutas no se comparan.
