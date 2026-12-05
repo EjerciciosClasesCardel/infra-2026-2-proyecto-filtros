@@ -3,6 +3,7 @@
 #include <stdexcept>
 #include <omp.h>
 #include <vector>
+#include <cmath>
 
 Imagen gris_secuencial(const Imagen& e) {
     if (e.canales != 3) throw std::runtime_error("gris espera una imagen de tres canales");
@@ -84,20 +85,133 @@ Imagen caja_paralelo(const Imagen& e) {
     return s;
 }
 
-Imagen gaussiano_secuencial(const Imagen&) {
-    throw std::runtime_error("gaussiano: sin implementar");
+Imagen gaussiano_secuencial(const Imagen& e) {
+    // Para mantener la precisión double entre pasadas, hacemos la intermedia en double
+    // Para no complicar la estructura Imagen, haremos la pasada horizontal y guardaremos en un buffer double.
+    
+    // 1. Pasada horizontal a un buffer temporal en double
+    std::vector<double> temp(static_cast<std::size_t>(e.ancho) * e.alto * e.canales, 0.0);
+    const int k[5] = {1, 4, 6, 4, 1};
+    
+    for (int y = 0; y < e.alto; ++y) {
+        for (int x = 0; x < e.ancho; ++x) {
+            for (int c = 0; c < e.canales; ++c) {
+                double suma = 0.0;
+                for (int i = -2; i <= 2; ++i) {
+                    suma += k[i + 2] * e.en(recortar(x + i, e.ancho), y, c);
+                }
+                temp[(static_cast<std::size_t>(y) * e.ancho + x) * e.canales + c] = suma / 16.0;
+            }
+        }
+    }
+    
+    // 2. Pasada vertical desde el buffer double a la imagen de salida
+    Imagen s = e;
+    for (int y = 0; y < e.alto; ++y) {
+        for (int x = 0; x < e.ancho; ++x) {
+            for (int c = 0; c < e.canales; ++c) {
+                double suma = 0.0;
+                for (int j = -2; j <= 2; ++j) {
+                    int py = recortar(y + j, e.alto);
+                    suma += k[j + 2] * temp[(static_cast<std::size_t>(py) * e.ancho + x) * e.canales + c];
+                }
+                s.poner(x, y, c, redondear(suma / 16.0));
+            }
+        }
+    }
+    return s;
 }
 
-Imagen gaussiano_paralelo(const Imagen&) {
-    throw std::runtime_error("gaussiano: sin implementar");
+Imagen gaussiano_paralelo(const Imagen& e) {
+    std::vector<double> temp(static_cast<std::size_t>(e.ancho) * e.alto * e.canales, 0.0);
+    const int k[5] = {1, 4, 6, 4, 1};
+    
+    #pragma omp parallel for schedule(static)
+    for (int y = 0; y < e.alto; ++y) {
+        for (int x = 0; x < e.ancho; ++x) {
+            for (int c = 0; c < e.canales; ++c) {
+                double suma = 0.0;
+                for (int i = -2; i <= 2; ++i) {
+                    suma += k[i + 2] * e.en(recortar(x + i, e.ancho), y, c);
+                }
+                temp[(static_cast<std::size_t>(y) * e.ancho + x) * e.canales + c] = suma / 16.0;
+            }
+        }
+    }
+    
+    Imagen s = e;
+    #pragma omp parallel for schedule(static)
+    for (int y = 0; y < e.alto; ++y) {
+        for (int x = 0; x < e.ancho; ++x) {
+            for (int c = 0; c < e.canales; ++c) {
+                double suma = 0.0;
+                for (int j = -2; j <= 2; ++j) {
+                    int py = recortar(y + j, e.alto);
+                    suma += k[j + 2] * temp[(static_cast<std::size_t>(py) * e.ancho + x) * e.canales + c];
+                }
+                s.poner(x, y, c, redondear(suma / 16.0));
+            }
+        }
+    }
+    return s;
 }
 
-Imagen sobel_secuencial(const Imagen&) {
-    throw std::runtime_error("sobel: sin implementar");
+Imagen sobel_secuencial(const Imagen& e) {
+    if (e.canales != 1) throw std::runtime_error("sobel espera una imagen de un canal");
+    Imagen s = e;
+    
+    for (int y = 0; y < e.alto; ++y) {
+        for (int x = 0; x < e.ancho; ++x) {
+            double gx = 0.0, gy = 0.0;
+            // Calculamos gx y gy en el mismo recorrido de la vecindad
+            for (int j = -1; j <= 1; ++j) {
+                for (int i = -1; i <= 1; ++i) {
+                    int px = recortar(x + i, e.ancho);
+                    int py = recortar(y + j, e.alto);
+                    double v = e.en(px, py, 0);
+                    
+                    // Máscara Gx
+                    if (i == -1) gx -= (j == -1 ? 1 : (j == 1 ? 1 : 2)) * v; // -1 -2 -1
+                    if (i == 1)  gx += (j == -1 ? 1 : (j == 1 ? 1 : 2)) * v; //  1  2  1
+                    
+                    // Máscara Gy
+                    if (j == -1) gy -= (i == -1 ? 1 : (i == 1 ? 1 : 2)) * v; // -1 -2 -1
+                    if (j == 1)  gy += (i == -1 ? 1 : (i == 1 ? 1 : 2)) * v; //  1  2  1
+                }
+            }
+            double magnitud = std::sqrt(gx * gx + gy * gy);
+            s.poner(x, y, 0, redondear(magnitud > 255.0 ? 255.0 : magnitud));
+        }
+    }
+    return s;
 }
 
-Imagen sobel_paralelo(const Imagen&) {
-    throw std::runtime_error("sobel: sin implementar");
+Imagen sobel_paralelo(const Imagen& e) {
+    if (e.canales != 1) throw std::runtime_error("sobel espera una imagen de un canal");
+    Imagen s = e;
+    
+    #pragma omp parallel for schedule(static)
+    for (int y = 0; y < e.alto; ++y) {
+        for (int x = 0; x < e.ancho; ++x) {
+            double gx = 0.0, gy = 0.0;
+            for (int j = -1; j <= 1; ++j) {
+                for (int i = -1; i <= 1; ++i) {
+                    int px = recortar(x + i, e.ancho);
+                    int py = recortar(y + j, e.alto);
+                    double v = e.en(px, py, 0);
+                    
+                    if (i == -1) gx -= (j == -1 ? 1 : (j == 1 ? 1 : 2)) * v;
+                    if (i == 1)  gx += (j == -1 ? 1 : (j == 1 ? 1 : 2)) * v;
+                    
+                    if (j == -1) gy -= (i == -1 ? 1 : (i == 1 ? 1 : 2)) * v;
+                    if (j == 1)  gy += (i == -1 ? 1 : (i == 1 ? 1 : 2)) * v;
+                }
+            }
+            double magnitud = std::sqrt(gx * gx + gy * gy);
+            s.poner(x, y, 0, redondear(magnitud > 255.0 ? 255.0 : magnitud));
+        }
+    }
+    return s;
 }
 
 
