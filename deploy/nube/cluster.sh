@@ -61,6 +61,14 @@ crear)
         --disk-type pd-balanced --disk-size 30 \
         --logging=SYSTEM --monitoring=SYSTEM
     gcloud container clusters get-credentials "$CLUSTER" --project "$PROYECTO" --zone "$ZONA"
+    # Sin este permiso los pods quedan en ErrImagePull (403 al pedir el token): en un
+    # proyecto con la política de la organización, la cuenta de servicio de los nodos
+    # no recibe acceso de lectura al repositorio por sí sola.
+    NUMERO="$(gcloud projects describe "$PROYECTO" --format='value(projectNumber)')"
+    gcloud artifacts repositories add-iam-policy-binding filtros \
+        --location "$REGION" --project "$PROYECTO" \
+        --member="serviceAccount:${NUMERO}-compute@developer.gserviceaccount.com" \
+        --role=roles/artifactregistry.reader
     set +x
     kubectl get nodes -o wide
     kubectl describe nodes | grep -A8 "Allocated resources" | grep -E "Allocated|cpu|memory"
