@@ -46,70 +46,75 @@ otro extremo: agregar hilos a una misma línea de caché serializa el trabajo y
 puede ser más lento que un solo hilo. En la cadena, el gaussiano domina el
 tiempo y arrastra el speedup del conjunto.
 
-## 3. El servicio: lo que está probado y lo que falta medir
+## 3. El servicio: Compose y throughput
 
 El trabajador y el despachador se probaron con el binario real del motor:
 
-- `trabajador/pruebas_contrato.py` comprueba el contrato HTTP: códigos
-  200/400/404/405/415, cabeceras `X-Tiempo-Ms` y `X-Hilos`, y las sondas
-  `/healthz` y `/readyz`.
-- `trabajador/pruebas_concurrencia.py` comprueba el límite de procesos
-  simultáneos por réplica.
-- `despachador/pruebas_despachador.py` comprueba el reparto concurrente, los
-  reintentos ante `503`, la ausencia de reintentos ante `400` y el formato de
-  `mediciones/servicio.csv`.
+- `trabajador/pruebas_contrato.py` comprueba el contrato HTTP (códigos
+  200/400/404/405/415, `X-Tiempo-Ms`, `X-Hilos`, `/healthz` y `/readyz`).
+- `trabajador/pruebas_concurrencia.py` comprueba el límite de procesos del
+  motor por réplica.
+- `despachador/pruebas_despachador.py` comprueba el reparto, los reintentos y
+  el formato de `mediciones/servicio.csv`.
 
-Las dos imágenes se construyen y el trabajador responde a sus sondas dentro
-del contenedor.
+`deploy/local/docker-compose.yml` levanta el servicio completo con una sola
+orden y, con `datos/entrada/` vacía, genera solo el lote de 64 imágenes de
+$1024\times1024$. El resultado, con `CONCURRENCIA=8` y 2 hilos por trabajador
+(mediana de 5 corridas por configuración, detalle en
+[03-despliegue.md](./03-despliegue.md) §4):
 
-**Todavía no hay mediciones de throughput del servicio.** Se medirá con el
-`docker-compose.yml` del siguiente punto, con 1 y 4 trabajadores. Por eso
-`mediciones/servicio.csv` solo tiene la cabecera. Las filas que tenía antes se
-quitaron porque no se sabía con qué configuración se tomaron y no se podían
-reproducir con los archivos del repositorio.
+| Trabajadores | Mediana | Imágenes/s | Speedup | Eficiencia |
+|---:|---:|---:|---:|---:|
+| 1 | 2.658 s | 24.08 | 1.00 | 1.00 |
+| 4 | 1.122 s | 57.04 | 2.37 | 0.59 |
 
-Una decisión ya tomada condiciona esa medición: cada réplica tiene un
-presupuesto fijo de CPU, `OMP_NUM_THREADS=2` y `MAX_EN_VUELO=1`. Sin ese
-límite, cada réplica usaría todos los núcleos de la máquina. La comparación de
-1 contra 4 trabajadores en un solo host mediría entonces la sobresuscripción y
-no el reparto (ver [03-despliegue.md](./03-despliegue.md) §2).
+Cuatro trabajadores no dan 4× por dos causas medidas o deducidas de medidas:
 
-La decisión de arquitectura que más simplifica el despliegue es dejar el
-cómputo en C++ y hacer que el trabajador solo transporte bytes por
-`stdin`/`stdout`:
+1. El motor por imagen pasa de 43.0 a 57.2 ms cuando corren 4 a la vez. Son 8
+   hilos de OpenMP sobre 6 núcleos físicos que comparten caché y memoria. Esto
+   solo limitaría el speedup a cerca de 3.0.
+2. Unos 0.23 s del lote (≈ 20 %) no son motor. Se obtienen por diferencia y es
+   consistente con el despachador (un único proceso de Python que mueve unos
+   240 MB/s), el arranque y la cola final del lote, pero no se aislaron.
 
-- el trabajador no monta volúmenes, no escribe archivos temporales y no guarda
-  estado, así que cualquier réplica puede atender cualquier imagen;
-- el despachador es el único que ve `entrada/`, `salida/` y el CSV, así que
-  escalar trabajadores no multiplica los accesos al disco ni crea carreras
-  sobre el lote.
+Con 1 trabajador el tiempo del lote coincide con $64\times$ el tiempo del
+motor (error cercano al 2 %), así que el reparto por HTTP y el despachador no
+son el cuello de botella en ese caso. Esa conclusión no vale para 4.
+
+**Decisión de diseño que se confirmó:** fijar `OMP_NUM_THREADS=2` y
+`MAX_EN_VUELO=1` por réplica. Con 4 réplicas, el servicio usa 8 de los 12
+hilos de la máquina y no hay sobresuscripción; sin ese límite, cada réplica
+habría tomado los 12 hilos. Esa comparación (con y sin límite) no se midió.
+
+Otra decisión que simplifica el despliegue es dejar el cómputo en C++ y que el
+trabajador solo transporte bytes por `stdin`/`stdout`: no monta volúmenes, no
+escribe archivos temporales y no guarda estado, y solo el despachador ve
+`datos/` y `mediciones/`. Escalar trabajadores no multiplica los accesos al
+disco.
 
 ## 4. Limitaciones y trabajo pendiente
 
-- **Docker Compose (sección 6).** Falta `deploy/local/docker-compose.yml` y
-  la medición de 64 imágenes de $1024\times1024$ con 1 y 4 trabajadores.
 - **GKE (sección 7).** `deploy/nube/` está vacío: no hay manifiestos ni
   despliegue, y no hay medición con 1 y 3 réplicas.
 - **GitHub Actions y SonarQube (secciones 8 y 9).** No hay flujo de
   integración continua ni análisis estático.
-- **Medición del motor en una sola máquina.** Las cifras del motor son de una
-  máquina con 6 núcleos físicos y 12 hilos. Con $p=8$ ya hay núcleos con dos
-  hilos (SMT), lo que también explica parte de la caída de $E(8)$.
+- **Dos máquinas distintas.** Las mediciones del motor (Ryzen 5 4600G, WSL2) y
+  las del servicio (Ryzen 5 5500U, Ubuntu nativo) salen de equipos diferentes;
+  sus cifras absolutas no se comparan.
+- **El despachador no se aisló.** No hay una medición que separe cuánto del
+  tiempo con 4 trabajadores es despachador, red o cola final.
+- **Solo 5 corridas por configuración**, con una dispersión de 2.634–2.818 s
+  (1 trabajador) y 1.047–1.177 s (4 trabajadores).
 - **La cadena del servicio usa el gaussiano separable sin bloques.**
   `gaussiano_bloques` produce los mismos bytes y escala mejor. Falta decidir
   si se adopta en la cadena del lote.
 
 ## 5. Cierre
 
-El motor cumple lo que pide el enunciado:
-
-- filtros correctos;
-- salida paralela idéntica byte a byte a la secuencial;
-- mediciones con metodología común;
-- una optimización de localidad medida antes y después.
-
-El servicio ya separa el cómputo, el transporte y el almacenamiento, y tiene
-un presupuesto de CPU por réplica. Esa separación es la que debe permitir
-pasar de un contenedor a varias réplicas en Compose y en Kubernetes sin
-reescribir la aplicación. Esta afirmación se confirmará con las mediciones
-pendientes.
+El motor cumple lo que pide el enunciado: filtros correctos, salida paralela
+idéntica byte a byte, mediciones con metodología común y una optimización de
+localidad medida antes y después. El servicio local levanta con una sola orden
+de Compose y alcanza 57 imágenes/s con 4 trabajadores frente a 24 con uno. El
+paso a Kubernetes con 3 réplicas queda pendiente y debe confirmar si la
+separación entre cómputo, transporte y almacenamiento se traslada sin
+reescribir la aplicación.

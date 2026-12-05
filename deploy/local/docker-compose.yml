@@ -1,0 +1,65 @@
+# Servicio completo en local: trabajador(es) + despachador + almacenamiento.
+#
+# Una sola orden desde la raíz del repositorio (1 o N trabajadores):
+#
+#   docker compose -f deploy/local/docker-compose.yml up --build \
+#       --scale trabajador=4 --abort-on-container-exit --exit-code-from despachador
+#
+# `--abort-on-container-exit` es necesario porque el despachador es un trabajo
+# por lotes: al terminar el lote, Compose baja los trabajadores y `up` regresa
+# con el código de salida del despachador (0 si todo salió bien).
+#
+# Variables opcionales (entorno o archivo .env en la raíz):
+#   CONCURRENCIA   peticiones en vuelo del despachador        (8)
+#   OMP_NUM_THREADS hilos OpenMP de cada proceso del motor    (2)
+#   MAX_EN_VUELO   procesos del motor simultáneos por réplica (1)
+#   FILTROS        cadena de filtros          (gris,gaussiano,sobel,otsu)
+#   USUARIO_UID / USUARIO_GID  dueño de los archivos que escribe el despachador
+#                  en datos/ y mediciones/ (1000/1000; use `id -u` / `id -g`)
+
+name: filtros
+
+services:
+  trabajador:
+    # Sin container_name ni puertos publicados: así `--scale trabajador=N` crea
+    # N contenedores y el nombre `trabajador` resuelve (DNS de Compose) a las N
+    # direcciones. No monta ningún volumen: el trabajador no tiene estado.
+    build:
+      context: ../..                 # la raíz: el Dockerfile copia motor/
+      dockerfile: trabajador/Dockerfile
+    image: ipd-trabajador:local
+    environment:
+      # Presupuesto de CPU por réplica: h x m hilos (ver docs/03-despliegue.md §2).
+      OMP_NUM_THREADS: "${OMP_NUM_THREADS:-2}"
+      MAX_EN_VUELO: "${MAX_EN_VUELO:-1}"
+    # El HEALTHCHECK (GET /readyz) viene definido en el Dockerfile.
+    restart: "no"
+
+  despachador:
+    build:
+      context: ../..                 # la raíz: el Dockerfile compila `generar`
+      dockerfile: despachador/Dockerfile
+    image: ipd-despachador:local
+    depends_on:
+      trabajador:
+        condition: service_healthy   # espera a que /readyz responda 200
+    # Solo el despachador monta el almacenamiento y el CSV de mediciones.
+    # Escribe como el usuario del anfitrión para que los archivos no queden de root.
+    user: "${USUARIO_UID:-1000}:${USUARIO_GID:-1000}"
+    volumes:
+      - ../../datos:/datos                 # entrada/ y salida/ del lote
+      - ../../mediciones:/mediciones       # servicio.csv
+    environment:
+      URL_TRABAJADOR: "http://trabajador:8000"
+      CONCURRENCIA: "${CONCURRENCIA:-8}"
+      FILTROS: "${FILTROS:-gris,gaussiano,sobel,otsu}"
+      ENTORNO: "local"
+      # `auto`: la columna `trabajadores` del CSV se cuenta por DNS, así que
+      # basta con --scale y la fila no se puede etiquetar mal.
+      TRABAJADORES: "auto"
+      # Con entrada/ vacía genera 64 imágenes de 1024x1024 (semillas 0..63).
+      PREPARAR_LOTE: "auto"
+      LOTE_IMAGENES: "64"
+      LOTE_ANCHO: "1024"
+      LOTE_ALTO: "1024"
+    restart: "no"
