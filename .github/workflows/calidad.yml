@@ -1,0 +1,90 @@
+# Análisis de calidad con el escáner oficial de SonarQube (punto 9).
+# Documentación: docs/03-despliegue.md §7.
+#
+# El escáner (`sonar-scanner-cli`, imagen oficial fijada por digest) lee
+# sonar-project.properties y envía el análisis al servidor indicado por SONAR_HOST_URL
+# (SonarCloud o un SonarQube propio alcanzable desde Internet). No se usa la aplicación
+# del Marketplace de GitHub.
+#
+# Fuera del repositorio hay que configurar (Settings > Secrets and variables > Actions):
+#   secreto   SONAR_TOKEN          token de análisis del proyecto. ES UN SECRETO.
+#   variable  SONAR_HOST_URL       p. ej. https://sonarcloud.io
+#   variable  SONAR_ORGANIZATION   solo SonarCloud: clave de la organización
+#   variable  SONAR_PROJECT_KEY    opcional: si el servidor exige una clave distinta de la
+#                                  de sonar-project.properties (SonarCloud las exige únicas)
+#
+# Sin esa configuración (o en un pull request de una bifurcación, que no recibe secretos)
+# el análisis se omite con un aviso y el flujo no falla: no hay nada que romper.
+# No toca Google Cloud: no gasta crédito.
+name: calidad
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: calidad-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  sonar:
+    name: Análisis con SonarQube
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+      SONAR_HOST_URL: ${{ vars.SONAR_HOST_URL }}
+      SONAR_ORGANIZATION: ${{ vars.SONAR_ORGANIZATION }}
+      SONAR_PROJECT_KEY: ${{ vars.SONAR_PROJECT_KEY }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0            # SonarQube atribuye los hallazgos con el historial de git
+          persist-credentials: false
+
+      - name: ¿Está configurado el servidor?
+        id: config
+        run: |
+          if [ -z "$SONAR_TOKEN" ] || [ -z "$SONAR_HOST_URL" ]; then
+            echo "analizar=false" >> "$GITHUB_OUTPUT"
+            {
+              echo "### Calidad: NO SE ANALIZÓ"
+              echo
+              echo "Falta el secreto \`SONAR_TOKEN\` o la variable \`SONAR_HOST_URL\` (o es un pull request de una bifurcación, que no recibe secretos)."
+              echo "Ver docs/03-despliegue.md §7."
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "::warning title=Sin análisis de calidad::Falta SONAR_TOKEN o SONAR_HOST_URL; el análisis se omitió."
+          else
+            echo "analizar=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Ejecutar sonar-scanner
+        if: steps.config.outputs.analizar == 'true'
+        run: |
+          args=(-Dsonar.scm.revision="${GITHUB_SHA}")
+          [ -z "$SONAR_ORGANIZATION" ] || args+=(-Dsonar.organization="$SONAR_ORGANIZATION")
+          [ -z "$SONAR_PROJECT_KEY" ] || args+=(-Dsonar.projectKey="$SONAR_PROJECT_KEY")
+          # Imagen oficial del escáner, fijada por digest (la etiqueta `latest` se mueve).
+          # SONAR_TOKEN y SONAR_HOST_URL pasan por el entorno, nunca por la línea de órdenes.
+          docker run --rm \
+            -e SONAR_TOKEN -e SONAR_HOST_URL \
+            -v "$PWD:/usr/src" \
+            sonarsource/sonar-scanner-cli@sha256:8bb84373f00346f9a579adb7ccb2999f8cd050ab7167fa9ae08a16069de03c84 \
+            "${args[@]}"
+          {
+            echo "### Calidad: análisis enviado"
+            echo
+            echo "- Commit: \`${GITHUB_SHA}\`"
+            echo "- Servidor: \`${SONAR_HOST_URL}\`"
+            echo "- Configuración: \`sonar-project.properties\`"
+          } >> "$GITHUB_STEP_SUMMARY"

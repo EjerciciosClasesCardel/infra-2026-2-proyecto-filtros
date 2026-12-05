@@ -23,6 +23,9 @@ spec:
         app: despachador
     spec:
       restartPolicy: Never
+      # El despachador solo habla con el Service del trabajador por HTTP: no necesita
+      # el token de la API de Kubernetes (SonarQube kubernetes:S6865).
+      automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
         runAsUser: 10001
@@ -65,9 +68,13 @@ spec:
             requests:
               cpu: "1"
               memory: 256Mi
+              # Disco efímero: el lote y los resultados van al PVC, no a este disco;
+              # aquí solo caen los registros (kubernetes:S6897 y S6870).
+              ephemeral-storage: 64Mi
             limits:
               cpu: "1"
               memory: 1Gi
+              ephemeral-storage: 256Mi
           volumeMounts:
             - {name: lote, mountPath: /datos}
           securityContext:

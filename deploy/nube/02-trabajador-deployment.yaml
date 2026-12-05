@@ -33,6 +33,10 @@ spec:
         app: trabajador
     spec:
       terminationGracePeriodSeconds: 5
+      # El trabajador no habla con la API de Kubernetes: sin token montado, un
+      # proceso comprometido dentro del pod no recibe credenciales del clúster
+      # (SonarQube kubernetes:S6865).
+      automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
         runAsUser: 10001
@@ -73,9 +77,14 @@ spec:
             requests:
               cpu: "2"
               memory: 256Mi
+              # Disco efímero: el trabajador no escribe nada (raíz de solo lectura,
+              # sin volúmenes); solo cuentan sus registros. El límite evita que un
+              # bucle de errores llene el disco del nodo (kubernetes:S6897).
+              ephemeral-storage: 64Mi
             limits:
               cpu: 2500m
               memory: 256Mi
+              ephemeral-storage: 256Mi
           # Liveness: el proceso Python responde (no consulta el motor).
           livenessProbe:
             httpGet: {path: /healthz, port: http}

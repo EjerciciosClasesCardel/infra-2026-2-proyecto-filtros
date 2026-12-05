@@ -1,0 +1,76 @@
+{
+ "components": [
+  {
+   "enabled": true,
+   "key": "ipd-filtros:trabajador/servidor.py",
+   "longName": "trabajador/servidor.py",
+   "name": "servidor.py",
+   "path": "trabajador/servidor.py",
+   "qualifier": "FIL"
+  },
+  {
+   "enabled": true,
+   "key": "ipd-filtros",
+   "longName": "Filtros de imagen paralelos (IPD)",
+   "name": "Filtros de imagen paralelos (IPD)",
+   "qualifier": "TRK"
+  }
+ ],
+ "effortTotal": 30,
+ "facets": [],
+ "issues": [
+  {
+   "cleanCodeAttribute": "COMPLETE",
+   "cleanCodeAttributeCategory": "INTENTIONAL",
+   "codeVariants": [],
+   "component": "ipd-filtros:trabajador/servidor.py",
+   "creationDate": "2026-12-04T07:14:42+0000",
+   "debt": "30min",
+   "effort": "30min",
+   "flows": [],
+   "fromSonarQubeUpdate": false,
+   "hash": "4136ff1b945b0f4fe85bd50228e11071",
+   "impacts": [
+    {
+     "severity": "LOW",
+     "softwareQuality": "SECURITY"
+    }
+   ],
+   "internalTags": [],
+   "issueStatus": "OPEN",
+   "key": "51803b60-0686-417d-9ad9-44016bf39324",
+   "line": 215,
+   "linkedTicketStatus": "NOT_LINKED",
+   "message": "Using HTTP protocol is insecure. Use HTTPS instead.",
+   "messageFormattings": [],
+   "prioritizedRule": false,
+   "project": "ipd-filtros",
+   "quickFixAvailable": false,
+   "rule": "python:S5332",
+   "scope": "MAIN",
+   "severity": "MINOR",
+   "status": "OPEN",
+   "tags": [
+    "cwe",
+    "cryptography",
+    "former-hotspot"
+   ],
+   "textRange": {
+    "endLine": 215,
+    "endOffset": 28,
+    "startLine": 215,
+    "startOffset": 4
+   },
+   "type": "VULNERABILITY",
+   "updateDate": "2026-12-05T18:36:11+0000"
+  }
+ ],
+ "p": 1,
+ "paging": {
+  "pageIndex": 1,
+  "pageSize": 500,
+  "total": 1
+ },
+ "ps": 500,
+ "total": 1
+}

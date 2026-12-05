@@ -1,0 +1,20 @@
+{
+ "projectStatus": {
+  "caycStatus": "compliant",
+  "conditions": [
+   {
+    "actualValue": "0",
+    "comparator": "GT",
+    "errorThreshold": "0",
+    "metricKey": "new_violations",
+    "status": "OK"
+   }
+  ],
+  "ignoredConditions": false,
+  "period": {
+   "date": "2026-12-05T18:36:11+0000",
+   "mode": "PREVIOUS_VERSION"
+  },
+  "status": "OK"
+ }
+}

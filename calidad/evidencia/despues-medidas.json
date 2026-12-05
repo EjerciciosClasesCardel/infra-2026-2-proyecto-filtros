@@ -1,0 +1,58 @@
+{
+ "component": {
+  "key": "ipd-filtros",
+  "measures": [
+   {
+    "bestValue": true,
+    "metric": "bugs",
+    "value": "0"
+   },
+   {
+    "bestValue": true,
+    "metric": "reliability_rating",
+    "value": "1.0"
+   },
+   {
+    "bestValue": true,
+    "metric": "code_smells",
+    "value": "0"
+   },
+   {
+    "bestValue": true,
+    "metric": "duplicated_lines_density",
+    "value": "0.0"
+   },
+   {
+    "bestValue": false,
+    "metric": "cognitive_complexity",
+    "value": "127"
+   },
+   {
+    "bestValue": false,
+    "metric": "security_rating",
+    "value": "2.0"
+   },
+   {
+    "metric": "ncloc",
+    "value": "846"
+   },
+   {
+    "bestValue": false,
+    "metric": "vulnerabilities",
+    "value": "1"
+   },
+   {
+    "bestValue": true,
+    "metric": "security_hotspots",
+    "value": "0"
+   },
+   {
+    "bestValue": true,
+    "metric": "sqale_rating",
+    "value": "1.0"
+   }
+  ],
+  "name": "Filtros de imagen paralelos (IPD)",
+  "qualifier": "TRK"
+ }
+}
