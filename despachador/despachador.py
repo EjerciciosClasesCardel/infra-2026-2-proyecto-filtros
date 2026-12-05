@@ -378,14 +378,18 @@ def registrar_csv(cfg: Config, imagenes: int, segundos: float) -> None:
         with ruta.open("rb") as binario:
             binario.seek(-1, os.SEEK_END)
             falta_salto = binario.read(1) != b"\n"
+    fila = [cfg.entorno, cfg.trabajadores, cfg.concurrencia, imagenes, f"{segundos:.3f}"]
     with ruta.open("a", newline="", encoding="utf-8") as archivo:
         if falta_salto:
             archivo.write("\n")
         escritor = csv.writer(archivo, lineterminator="\n")
         if not existe:
             escritor.writerow(COLUMNAS_CSV)
-        escritor.writerow([cfg.entorno, cfg.trabajadores, cfg.concurrencia, imagenes, f"{segundos:.3f}"])
+        escritor.writerow(fila)
     log.info("fila anexada a %s", ruta)
+    # Un pod de Job terminado no admite `kubectl cp`, pero sus registros sí se
+    # leen: la misma fila, con un prefijo fácil de filtrar, sale por el log.
+    log.info("FILA_CSV %s", ",".join(str(c) for c in fila))
 
 
 # ---------------------------------------------------------------- programa

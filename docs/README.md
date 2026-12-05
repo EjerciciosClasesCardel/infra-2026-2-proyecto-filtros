@@ -13,6 +13,6 @@
 | 2. Paralelización con OpenMP | [02-motor.md](./02-motor.md) §2, §7 y §9 | Hecho |
 | 3. Instrumentación y análisis | [02-motor.md](./02-motor.md) §4, §5, §6 y §8 | Hecho |
 | 4. Separación de componentes y despliegue local | [01-arquitectura.md](./01-arquitectura.md) y [03-despliegue.md](./03-despliegue.md) §1–§4 | Hecho: Compose con una orden y 24.08 / 57.04 imágenes/s con 1 / 4 trabajadores |
-| 5. Despliegue en la nube con Kubernetes | [03-despliegue.md](./03-despliegue.md) §5 | Pendiente |
+| 5. Despliegue en la nube con Kubernetes | [03-despliegue.md](./03-despliegue.md) §5 | Manifiestos con `requests`, `limits` y sondas hechos y validados en `kind`; despliegue, mediciones con 1 y 3 réplicas, gasto y apagado en GKE pendientes |
 | 6. Automatización y calidad de código | — | Pendiente (GitHub Actions y SonarQube) |
 | 7. Informe y conclusiones | [04-conclusiones.md](./04-conclusiones.md) | Parcial: faltan las mediciones de GKE |

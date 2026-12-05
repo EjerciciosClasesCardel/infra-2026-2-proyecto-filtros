@@ -1,0 +1,94 @@
+# Trabajador: sin estado, sin volúmenes. 3 réplicas por defecto; la medición con
+# 1 réplica usa `kubectl scale` (deploy/nube/medir.sh), no una copia del archivo.
+#
+# Dimensionamiento (medido en local, ver docs/03-despliegue.md §5.2):
+#  - CPU: cada réplica ejecuta 1 motor de 2 hilos OpenMP, así que pide 2 CPU. El
+#    límite deja un 25 % más (2.5) para la capa Python (HTTP, copia del cuerpo,
+#    sondas), que no debe quedar estrangulada por la cuota mientras el motor
+#    consume los 2 hilos.
+#  - Memoria: el pico de una réplica con el lote completo fue de 84 MiB; se pide
+#    y se limita a 256 MiB (request = limit: sin sorpresas de desalojo).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: trabajador
+  namespace: filtros
+  labels:
+    app: trabajador
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: trabajador
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      # Con nodos de 4 vCPU solo cabe una réplica (2 CPU) por nodo junto al
+      # despachador: no hay hueco para una réplica extra durante la actualización.
+      maxSurge: 0
+      maxUnavailable: 1
+  template:
+    metadata:
+      labels:
+        app: trabajador
+    spec:
+      terminationGracePeriodSeconds: 5
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app: trabajador
+      containers:
+        - name: trabajador
+          # REGISTRO y ETIQUETA los sustituye deploy/nube/aplicar.sh; la etiqueta es
+          # el SHA del commit (inmutable) y el script rechaza `latest`.
+          image: ${REGISTRO}/trabajador:${ETIQUETA}
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8000
+          env:
+            - name: OMP_NUM_THREADS
+              valueFrom:
+                configMapKeyRef: {name: filtros-config, key: OMP_NUM_THREADS}
+            - name: MAX_EN_VUELO
+              valueFrom:
+                configMapKeyRef: {name: filtros-config, key: MAX_EN_VUELO}
+            - name: ESPERA_COLA_S
+              valueFrom:
+                configMapKeyRef: {name: filtros-config, key: ESPERA_COLA_S}
+          resources:
+            requests:
+              cpu: "2"
+              memory: 256Mi
+            limits:
+              cpu: 2500m
+              memory: 256Mi
+          # Liveness: el proceso Python responde (no consulta el motor).
+          livenessProbe:
+            httpGet: {path: /healthz, port: http}
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 6
+          # Readiness: el binario del motor existe y `motor --salud` responde. Solo
+          # las réplicas listas reciben tráfico del Service.
+          readinessProbe:
+            httpGet: {path: /readyz, port: http}
+            initialDelaySeconds: 2
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 3
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]

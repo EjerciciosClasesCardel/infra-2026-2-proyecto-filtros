@@ -1,0 +1,23 @@
+# Configuración compartida. Los valores son los mismos de la medición local con
+# Compose (docs/03-despliegue.md §4), salvo ENTORNO y la espera a /readyz.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: filtros-config
+  namespace: filtros
+data:
+  # --- Trabajador: presupuesto de CPU por réplica = OMP_NUM_THREADS x MAX_EN_VUELO hilos
+  OMP_NUM_THREADS: "2"
+  MAX_EN_VUELO: "1"
+  ESPERA_COLA_S: "30"
+  # --- Despachador
+  FILTROS: "gris,gaussiano,sobel,otsu"
+  CONCURRENCIA: "8"
+  ENTORNO: "gke"
+  # El nombre `trabajador` lo resuelve el DNS del clúster al Service ClusterIP.
+  URL_TRABAJADOR: "http://trabajador:8000"
+  # Espera máxima a que /readyz responda 200 antes de empezar a medir.
+  ESPERA_LISTO_S: "120"
+  LOTE_IMAGENES: "64"
+  LOTE_ANCHO: "1024"
+  LOTE_ALTO: "1024"

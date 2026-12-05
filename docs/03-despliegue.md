@@ -2,15 +2,15 @@
 
 Este archivo describe cómo se construyen y se ejecutan los componentes del
 servicio. Distingue lo que ya está en el repositorio y se probó de lo que
-falta. Las secciones marcadas como **pendiente** no tienen todavía archivos en
-el repositorio ni mediciones.
+falta: lo que se midió lleva sus cifras, y lo que solo se escribió o se probó
+sin medir lo dice.
 
 | Parte | Estado |
 |---|---|
 | Imágenes del trabajador y del despachador (`Dockerfile`) | Hecho y construido |
 | Presupuesto de CPU por réplica (`OMP_NUM_THREADS`, `MAX_EN_VUELO`) | Hecho y probado |
 | `deploy/local/docker-compose.yml` y medición con 1 y 4 trabajadores | Hecho y medido (§4) |
-| Manifiestos de `deploy/nube/` y despliegue en GKE | **Pendiente** (sección 7 del enunciado) |
+| Manifiestos y scripts de `deploy/nube/` | Escritos y validados en `kind`; **sin desplegar ni medir en GKE** (§5) |
 
 ## 1. Imágenes
 
@@ -317,18 +317,121 @@ competencia de los motores por núcleos y memoria, y a los $2.37\times$
 medidos al sumar el resto del lote (despachador, HTTP, arranque y cola final).
 Las cifras de GKE (§5) dependerán de los núcleos que asigne cada pod.
 
-## 5. Kubernetes (GKE) — pendiente
+## 5. Kubernetes (GKE)
 
-`deploy/nube/` está vacío. Falta lo siguiente:
+**Estado:** los manifiestos y los scripts están escritos y se validaron en un
+clúster local de `kind` (aplicar, escalar de 3 a 1 réplica, ejecutar el Job y
+recoger la fila del CSV). **Todavía no se desplegó en GKE ni hay mediciones de
+la nube**: las cifras de GKE, el gasto del crédito y la evidencia del apagado
+se agregan a este archivo cuando se ejecute el procedimiento de 5.4. Lo que
+sigue describe lo que existe, no resultados.
 
-- manifiestos YAML con un *Deployment* de 3 réplicas del trabajador, con
-  sondas en `/healthz` y `/readyz`, `requests` y `limits`;
-- un *Service* `ClusterIP` llamado `trabajador`;
-- un *ConfigMap* con `OMP_NUM_THREADS`, `MAX_EN_VUELO` y `FILTROS`;
-- el despachador como *Job*, con un *PVC*;
-- imágenes en Artifact Registry con etiqueta inmutable;
-- medición con 1 y 3 réplicas, el gasto del crédito y la evidencia del
-  apagado del clúster.
+### 5.1 Qué hay en `deploy/nube/`
 
-Los `limits` de CPU de cada réplica deben coincidir con
-$h \cdot m$ (2 hilos con los valores por defecto).
+```mermaid
+flowchart LR
+    subgraph NS["namespace filtros (clúster zonal, 3 nodos e2-standard-4)"]
+        CM[("ConfigMap<br/>filtros-config")]
+        J["Job despachador<br/>1 CPU"]
+        SVC{{"Service trabajador<br/>ClusterIP :8000"}}
+        D["Deployment trabajador<br/>R réplicas, 2 CPU c/u"]
+        PVC[("PVC lote 10 GiB<br/>entrada/ salida/ servicio.csv")]
+    end
+    AR[("Artifact Registry<br/>etiqueta = SHA, inmutable")]
+    AR -.->|"imágenes"| J
+    AR -.->|"imágenes"| D
+    CM --> J
+    CM --> D
+    J -->|"POST /procesar"| SVC --> D
+    J <--> PVC
+```
+
+| Archivo | Recurso | Qué declara |
+|---|---|---|
+| `00-namespace.yaml` | `Namespace filtros` | Borrarlo elimina el PVC y, con él, el disco de GCP. |
+| `01-configmap.yaml` | `ConfigMap filtros-config` | `OMP_NUM_THREADS=2`, `MAX_EN_VUELO=1`, `FILTROS`, `CONCURRENCIA=8`, `ENTORNO=gke`, `URL_TRABAJADOR`, `ESPERA_LISTO_S=120`, tamaño del lote. |
+| `02-trabajador-deployment.yaml` | `Deployment trabajador` | 3 réplicas, sondas `/healthz` (liveness) y `/readyz` (readiness), `requests` y `limits`, usuario 10001, sistema de archivos de solo lectura, sin capacidades. **No monta volúmenes.** |
+| `03-trabajador-service.yaml` | `Service trabajador` | `ClusterIP` :8000. Sin balanceador externo. |
+| `04-lote-pvc.yaml` | `PersistentVolumeClaim lote` | 10 GiB `ReadWriteOnce`, clase por defecto (`standard-rwo` en GKE). Solo lo monta el Job. |
+| `05-despachador-job.yaml` | `Job despachador` | Procesa el lote y termina. `backoffLimit: 0` y `activeDeadlineSeconds: 900`. |
+| `publicar.sh` · `aplicar.sh` · `medir.sh` · `cluster.sh` | Scripts | Publicar imágenes, aplicar manifiestos, medir con $R$ réplicas y crear o eliminar el clúster. |
+
+Las imágenes llevan como etiqueta el SHA del commit. `publicar.sh` crea el
+repositorio de Artifact Registry con `--immutable-tags`, exige el árbol limpio
+y `aplicar.sh` y `medir.sh` rechazan `latest`. `REGISTRO` y `ETIQUETA` se
+sustituyen con `envsubst` solo en el campo `image`.
+
+### 5.2 Dimensionamiento
+
+Cada réplica ejecuta un motor de $h=2$ hilos a la vez ($m=1$), y en GCP un
+vCPU es un hilo de hardware (dos vCPU son un núcleo físico con SMT).
+
+| Recurso | `requests` | `limits` | Por qué |
+|---|---|---|---|
+| Trabajador, CPU | 2 | 2.5 | Los 2 hilos del motor; el 25 % extra es para la capa Python (HTTP, copia del cuerpo, sondas), que no debe quedar estrangulada mientras el motor usa sus 2 hilos. |
+| Trabajador, memoria | 256 MiB | 256 MiB | Pico medido: **84 MiB** con el lote completo y 8 clientes simultáneos. |
+| Despachador, CPU | 1 | 1 | Es un solo proceso de Python. |
+| Despachador, memoria | 256 MiB | 1 GiB | Ver el recuadro de abajo. |
+
+> **Un error que la prueba local evitó.** El despachador se puso primero con
+> 256 MiB de límite y el Job murió con `OOMKilled`. Su memoria anónima es de unos
+> 37 MiB, pero el límite del cgroup **también cuenta la caché de página** de los
+> archivos que lee y escribe, y el lote son unos 270 MiB (201 MiB de entrada y
+> 67 MiB de salida). Con 1 GiB hay un margen de unas 3 veces. En GKE ese fallo
+> habría invalidado una corrida con el clúster ya encendido.
+
+Los nodos son `e2-standard-4` (4 vCPU, unos 3.5 asignables tras los pods del
+sistema). Una réplica (2 CPU) más el despachador (1 CPU) caben en un nodo; dos
+réplicas no. Así cada réplica tiene su nodo y el reparto entre 3 réplicas no
+mide una sobresuscripción. Por eso el `Deployment` usa `maxSurge: 0`: no hay
+hueco para una réplica extra durante una actualización.
+
+### 5.3 Qué se probó sin gastar crédito
+
+En un clúster `kind` de un nodo, con imágenes construidas por los mismos
+Dockerfiles:
+
+- los 6 manifiestos se aplican y las 3 réplicas quedan listas con el usuario
+  10001, el sistema de archivos de solo lectura y sin capacidades;
+- el Job genera el lote de 64 imágenes en el PVC, lo procesa y termina;
+- `medir.sh` escala de 3 a 1 réplica, espera a que estén listas, lanza el Job
+  y anexa la fila con el número correcto de réplicas;
+- `aplicar.sh` rechaza la etiqueta `latest`;
+- el trabajador no monta ningún volumen.
+
+Esa prueba **no mide rendimiento**: era un solo nodo compartido y sus cifras no
+se usan. **No se probaron** los scripts que llaman a `gcloud` (`cluster.sh`,
+`publicar.sh`), porque `gcloud` no está instalado en esa máquina; se revisaron
+solo en sintaxis.
+
+**Detrás de un `Service` el DNS devuelve una sola IP virtual**, así que
+`TRABAJADORES=auto` declararía siempre 1 trabajador. En la nube el valor es
+explícito: `medir.sh` lo toma del número de réplicas listas del `Deployment`.
+
+### 5.4 Procedimiento de medición
+
+Requisitos: `gcloud` y `kubectl` instalados, un proyecto con facturación activa,
+y un presupuesto con alertas creado antes de encender nada.
+
+```console
+$ gcloud auth login && gcloud config set project <proyecto>
+$ gcloud services enable container.googleapis.com artifactregistry.googleapis.com
+$ gcloud artifacts repositories create filtros --repository-format=docker \
+    --location=us-central1 --immutable-tags
+$ gcloud auth configure-docker us-central1-docker.pkg.dev
+$ bash deploy/nube/publicar.sh            # imprime REGISTRO y ETIQUETA
+$ bash deploy/nube/cluster.sh crear       # el gasto empieza aquí
+$ bash deploy/nube/aplicar.sh
+$ bash deploy/nube/medir.sh 1 5           # 1 réplica, 5 corridas
+$ bash deploy/nube/medir.sh 3 5           # 3 réplicas, 5 corridas
+$ bash deploy/nube/cluster.sh eliminar    # el gasto termina aquí
+```
+
+`cluster.sh eliminar` borra primero el namespace (y con él el disco del PVC),
+luego el clúster, y lista clústeres, VMs, discos, reglas de balanceo e IPs, que
+deben quedar vacíos. Esa salida es la evidencia del apagado.
+
+### 5.5 Resultados en GKE
+
+_Pendiente: se completa con las dos cifras de GKE (1 y 3 réplicas), el gasto
+tomado del tablero de facturación y la salida de `cluster.sh eliminar`._

@@ -1,0 +1,6 @@
+# Todo el servicio vive en un namespace propio: borrarlo (kubectl delete namespace
+# filtros) elimina también el PVC y, con él, el disco persistente de GCP.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: filtros

@@ -94,8 +94,10 @@ disco.
 
 ## 4. Limitaciones y trabajo pendiente
 
-- **GKE (sección 7).** `deploy/nube/` está vacío: no hay manifiestos ni
-  despliegue, y no hay medición con 1 y 3 réplicas.
+- **GKE (sección 7).** Los manifiestos y los scripts están escritos y se
+  validaron en un clúster local, pero no se desplegaron en GKE: faltan las
+  mediciones con 1 y 3 réplicas, el gasto del crédito y la evidencia del
+  apagado. Los scripts que llaman a `gcloud` no se probaron.
 - **GitHub Actions y SonarQube (secciones 8 y 9).** No hay flujo de
   integración continua ni análisis estático.
 - **Dos máquinas distintas.** Las mediciones del motor (Ryzen 5 4600G, WSL2) y

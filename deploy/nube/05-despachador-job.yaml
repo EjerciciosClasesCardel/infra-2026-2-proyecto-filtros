@@ -1,0 +1,81 @@
+# Despachador como Job: procesa el lote de 64 imágenes de 1024x1024 y termina.
+#
+# TRABAJADORES lo sustituye deploy/nube/medir.sh con el número real de réplicas
+# listas. Aquí NO sirve `auto`: detrás de un Service ClusterIP el DNS devuelve una
+# sola IP virtual, así que `auto` declararía siempre 1 trabajador.
+#
+# La fila de rendimiento se escribe en el PVC (/datos/servicio.csv) y se repite
+# en el log con el prefijo FILA_CSV, que es lo que recoge medir.sh: un pod de Job
+# terminado no admite `kubectl cp`, pero sí `kubectl logs`.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: despachador
+  namespace: filtros
+  labels:
+    app: despachador
+spec:
+  backoffLimit: 0                # un lote fallido no se repite solo: ensuciaría la medición
+  activeDeadlineSeconds: 900     # tope duro: un Job colgado no deja el clúster encendido para siempre
+  template:
+    metadata:
+      labels:
+        app: despachador
+    spec:
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001           # el volumen queda escribible para el usuario 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: despachador
+          image: ${REGISTRO}/despachador:${ETIQUETA}
+          imagePullPolicy: IfNotPresent
+          env:
+            - {name: TRABAJADORES, value: "${TRABAJADORES}"}
+            - {name: DIR_ENTRADA, value: /datos/entrada}
+            - {name: DIR_SALIDA, value: /datos/salida}
+            - {name: ARCHIVO_MEDICIONES, value: /datos/servicio.csv}
+            - {name: PREPARAR_LOTE, value: auto}
+            - name: URL_TRABAJADOR
+              valueFrom: {configMapKeyRef: {name: filtros-config, key: URL_TRABAJADOR}}
+            - name: CONCURRENCIA
+              valueFrom: {configMapKeyRef: {name: filtros-config, key: CONCURRENCIA}}
+            - name: FILTROS
+              valueFrom: {configMapKeyRef: {name: filtros-config, key: FILTROS}}
+            - name: ENTORNO
+              valueFrom: {configMapKeyRef: {name: filtros-config, key: ENTORNO}}
+            - name: ESPERA_LISTO_S
+              valueFrom: {configMapKeyRef: {name: filtros-config, key: ESPERA_LISTO_S}}
+            - name: LOTE_IMAGENES
+              valueFrom: {configMapKeyRef: {name: filtros-config, key: LOTE_IMAGENES}}
+            - name: LOTE_ANCHO
+              valueFrom: {configMapKeyRef: {name: filtros-config, key: LOTE_ANCHO}}
+            - name: LOTE_ALTO
+              valueFrom: {configMapKeyRef: {name: filtros-config, key: LOTE_ALTO}}
+          # CPU: un solo proceso de Python, no usa más de un núcleo.
+          # Memoria: la anónima del proceso es de ~40 MiB, pero el límite del cgroup
+          # también cuenta la caché de página de los archivos que lee y escribe (el
+          # lote son ~270 MiB entre entrada y salida). Con 256 MiB el Job murió por
+          # OOMKilled en una prueba local; 1 GiB deja un margen de unas 3 veces.
+          resources:
+            requests:
+              cpu: "1"
+              memory: 256Mi
+            limits:
+              cpu: "1"
+              memory: 1Gi
+          volumeMounts:
+            - {name: lote, mountPath: /datos}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+      volumes:
+        - name: lote
+          persistentVolumeClaim:
+            claimName: lote

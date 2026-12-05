@@ -24,7 +24,7 @@ trabajador/       capa HTTP sobre el motor
 despachador/      reparto del lote
 mediciones/       las tablas que alimentan el informe
 deploy/local/     el servicio completo con Docker Compose
-deploy/nube/      los manifiestos del clúster (pendiente)
+deploy/nube/      los manifiestos y scripts del clúster (GKE)
 docs/             el informe, en cuatro archivos más el índice
 ```
 

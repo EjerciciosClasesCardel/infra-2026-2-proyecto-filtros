@@ -137,11 +137,26 @@ with tempfile.TemporaryDirectory() as tmp:
               filas[0] == CABECERA and len(filas) == 2 and filas[1][:4] == ["prueba", "1", "4", "8"]
               and float(filas[1][4]) > 0, str(filas))
     verificar("normal: el resumen informa throughput", "throughput" in r.stdout)
+    # La fila también sale por el log (un pod de Job terminado solo se lee con `kubectl logs`).
+    lineas = [l.split("FILA_CSV ", 1)[1] for l in r.stdout.splitlines() if "FILA_CSV " in l]
+    verificar("normal: el log repite la fila del CSV con el prefijo FILA_CSV",
+              len(lineas) == 1 and lineas[0] == ",".join(filas[1]), str(lineas))
     lanzar(t.url, raiz)
     filas = filas_csv(raiz)
     verificar("normal: segunda ejecución anexa sin repetir cabecera",
               len(filas) == 3 and filas.count(CABECERA) == 1)
     t.shutdown()
+
+    # 2b. TRABAJADORES explícito (el valor que se usa detrás de un Service ClusterIP, donde
+    # el DNS devuelve una sola IP virtual) y `auto` (una dirección en este caso)
+    for valor, esperado in (("3", "3"), ("auto", "1")):
+        raiz = base / f"etiqueta-{valor}"
+        t = Trabajador()
+        r = lanzar(t.url, raiz, TRABAJADORES=valor)
+        filas = filas_csv(raiz)
+        verificar(f"TRABAJADORES={valor}: la fila declara {esperado} trabajador(es)",
+                  r.returncode == 0 and filas[1][1] == esperado, str(filas))
+        t.shutdown()
 
     # 3. Reintento ante 503 transitorio
     raiz = base / "reintento"
