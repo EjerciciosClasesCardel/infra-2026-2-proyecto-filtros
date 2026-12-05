@@ -1,0 +1,5 @@
+NAME                         READY   STATUS      RESTARTS   AGE     IP           NODE                                     NOMINATED NODE   READINESS GATES
+despachador-9vb7l            0/1     Completed   0          5m50s   10.64.0.27   gke-filtros-default-pool-8497afbb-s7b0   <none>           <none>
+trabajador-646584597-86htk   1/1     Running     0          7m42s   10.64.2.20   gke-filtros-default-pool-8497afbb-lcxn   <none>           <none>
+trabajador-646584597-ghpdm   1/1     Running     0          7m29s   10.64.0.22   gke-filtros-default-pool-8497afbb-s7b0   <none>           <none>
+trabajador-646584597-vhzj5   1/1     Running     0          7m50s   10.64.1.19   gke-filtros-default-pool-8497afbb-jkhj   <none>           <none>
