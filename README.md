@@ -25,6 +25,7 @@ despachador/      reparto del lote
 mediciones/       las tablas que alimentan el informe
 deploy/local/     el servicio completo con Docker Compose
 deploy/nube/      los manifiestos y scripts del clúster (GKE)
+.github/workflows/ el flujo de integración y despliegue continuos
 docs/             el informe, en cuatro archivos más el índice
 ```
 
@@ -163,6 +164,20 @@ $ docker compose -f deploy/local/docker-compose.yml up --build \
 Resultado medido (mediana de 5 corridas, 64 imágenes, 2 hilos por trabajador):
 **24.08 imágenes/s con 1 trabajador y 57.04 con 4** (speedup 2.37). El análisis
 está en [`docs/03-despliegue.md`](docs/03-despliegue.md) §4.
+
+## Integración y despliegue continuos (GitHub Actions)
+
+El flujo [`.github/workflows/ci-cd.yml`](.github/workflows/ci-cd.yml) compila el motor con
+`-Wall -Wextra -Werror`, ejecuta las pruebas de corrección (la salida paralela se compara
+byte a byte con la secuencial), construye las dos imágenes y, en cada `push` a `main`,
+las publica en Artifact Registry con la etiqueta `${{ github.sha }}` y despliega en GKE
+verificando el `rollout`. Se autentica con Workload Identity Federation: **no hay llaves ni
+secretos** en el repositorio ni en GitHub, solo cuatro variables (ver
+[`docs/03-despliegue.md`](docs/03-despliegue.md) §6.3).
+
+El clúster solo se enciende para medir; con el clúster apagado el flujo publica las imágenes
+y declara explícitamente que no desplegó. **Estado: el flujo está escrito y sus pasos de
+prueba se ejecutaron en local, pero todavía no se ejecutó en GitHub.**
 
 ## Desplegar en GKE
 

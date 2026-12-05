@@ -22,3 +22,12 @@ __pycache__/
 /datos/salida/*
 !/datos/entrada/.gitkeep
 !/datos/salida/.gitkeep
+# Credenciales: no deben llegar nunca al repositorio. La autenticación con Google
+# Cloud usa Workload Identity Federation y no genera ninguna llave que guardar.
+gha-creds-*.json
+*-key.json
+*service-account*.json
+application_default_credentials.json
+.env
+.env.*
+sonar-token*

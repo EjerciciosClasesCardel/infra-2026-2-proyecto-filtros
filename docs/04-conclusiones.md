@@ -8,7 +8,8 @@ Este archivo resume el estado del proyecto hasta la sección 7 del enunciado:
 - la arquitectura del servicio, con su trabajador y su despachador;
 - el despliegue local con Docker Compose y el despliegue en GKE.
 
-GitHub Actions y SonarQube todavía no están implementados.
+El flujo de GitHub Actions está escrito pero todavía no se ejecutó en GitHub,
+y SonarQube no está implementado.
 
 ## 1. Los filtros y su corrección
 
@@ -163,8 +164,17 @@ disco.
   nodos de 4 vCPU), y no se averiguó por qué el tercer hilo no mejora el lote.
 - **Variación entre sesiones de ≈ 5–8 %** en la misma configuración (1 réplica y
   2 hilos: 3.157 s y 2.897 s), así que solo se comparan cifras de una misma sesión.
-- **GitHub Actions y SonarQube (secciones 8 y 9).** No hay flujo de
-  integración continua ni análisis estático.
+- **GitHub Actions (sección 8): escrito, sin ejecutar en GitHub.** El flujo compila
+  con `-Wall -Wextra -Werror`, ejecuta las pruebas de corrección (paralelo contra
+  secuencial, byte a byte) y las del servicio, publica las imágenes con
+  `${{ github.sha }}` y despliega con `kubectl rollout status`
+  ([03-despliegue.md](./03-despliegue.md) §6). Sus pasos de prueba se ejecutaron
+  a mano en local; la autenticación con Workload Identity Federation, la
+  publicación, el acceso al clúster por el punto DNS y el `rollout` desde un
+  ejecutor de GitHub no se han verificado. Falta la primera corrida y su
+  evidencia, y con el clúster apagado el flujo publica pero declara que no
+  desplegó.
+- **SonarQube (sección 9).** No hay análisis estático.
 - **Dos máquinas distintas.** Las mediciones del motor (Ryzen 5 4600G, WSL2) y
   las del servicio (Ryzen 5 5500U, Ubuntu nativo) salen de equipos diferentes;
   sus cifras absolutas no se comparan.
