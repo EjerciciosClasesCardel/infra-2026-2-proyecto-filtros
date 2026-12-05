@@ -7,12 +7,12 @@
 
 ## Criterio de la rúbrica y archivo donde se atiende
 
-| Criterio | Archivo |
-|---|---|
-| Corrección de los filtros nuevos | [02-motor.md](./02-motor.md) |
-| Paralelización con OpenMP | [02-motor.md](./02-motor.md) |
-| Instrumentación y análisis | [02-motor.md](./02-motor.md) |
-| Separación de componentes y despliegue local | [01-arquitectura.md](./01-arquitectura.md) y [03-despliegue.md](./03-despliegue.md) |
-| Despliegue en la nube con Kubernetes | [03-despliegue.md](./03-despliegue.md) |
-| Automatización y calidad de código | Fuera de alcance en esta entrega (punto 5). Las imágenes y `deploy/nube/aplicar.sh` quedan listos para ese flujo. |
-| Informe y conclusiones | [04-conclusiones.md](./04-conclusiones.md) |
+| Criterio | Archivo | Estado |
+|---|---|---|
+| 1. Corrección de los filtros | [02-motor.md](./02-motor.md) §1 y §3 | A y B hechos; C (pruebas en GitHub Actions) pendiente |
+| 2. Paralelización con OpenMP | [02-motor.md](./02-motor.md) §2, §7 y §9 | Hecho |
+| 3. Instrumentación y análisis | [02-motor.md](./02-motor.md) §4, §5, §6 y §8 | Hecho |
+| 4. Separación de componentes y despliegue local | [01-arquitectura.md](./01-arquitectura.md) y [03-despliegue.md](./03-despliegue.md) §1–§4 | Componentes, contrato y sondas hechos; Compose y medición con 1 y 4 trabajadores pendientes |
+| 5. Despliegue en la nube con Kubernetes | [03-despliegue.md](./03-despliegue.md) §5 | Pendiente |
+| 6. Automatización y calidad de código | — | Pendiente (GitHub Actions y SonarQube) |
+| 7. Informe y conclusiones | [04-conclusiones.md](./04-conclusiones.md) | Parcial: se completa con las mediciones del servicio |

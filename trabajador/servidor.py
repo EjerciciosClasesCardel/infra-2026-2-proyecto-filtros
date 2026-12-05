@@ -7,9 +7,15 @@ Rutas:
   GET  /salud                          alias obsoleto de /readyz (compatibilidad con 5.1)
 
 Sin estado: la imagen vive solo en memoria durante la petición.
+
+Presupuesto de CPU por réplica: cada réplica ejecuta a lo sumo MAX_EN_VUELO
+procesos del motor a la vez, cada uno con OMP_NUM_THREADS hilos. Las peticiones
+que llegan con los cupos ocupados esperan hasta ESPERA_COLA_S segundos; si no
+se libera un cupo en ese tiempo responden 503 con Retry-After.
 """
 import os
 import sys
+import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
@@ -17,6 +23,19 @@ import motor_cli
 
 PUERTO = int(os.environ.get("PUERTO", "8000"))
 MAX_IMAGEN_BYTES = int(os.environ.get("MAX_IMAGEN_BYTES", str(64 * 1024 * 1024)))
+
+def _entero_positivo(nombre: str, defecto: int) -> int:
+    valor = int(os.environ.get(nombre, str(defecto)))
+    if valor < 1:
+        raise SystemExit(f"{nombre} debe ser >= 1, no {valor}")
+    return valor
+
+
+# m: procesos del motor simultáneos por réplica (ver docs/01-arquitectura.md §5).
+MAX_EN_VUELO = _entero_positivo("MAX_EN_VUELO", 1)
+ESPERA_COLA_S = float(os.environ.get("ESPERA_COLA_S", "30"))
+_CUPOS = threading.BoundedSemaphore(MAX_EN_VUELO)
+
 TIPO_BINARIO = "application/octet-stream"
 TIPO_TEXTO = "text/plain; charset=utf-8"
 
@@ -147,6 +166,13 @@ class Manejador(BaseHTTPRequestHandler):
     def _procesar(self, consulta: str) -> None:
         filtros = self._leer_filtros(consulta)
         imagen = self._leer_cuerpo()
+        # El cuerpo ya se leyó completo, así que un 503 aquí deja la conexión
+        # en un estado limpio y el despachador puede reintentar.
+        if not _CUPOS.acquire(timeout=ESPERA_COLA_S):
+            raise SolicitudRechazada(
+                503, f"réplica ocupada: {MAX_EN_VUELO} imagen(es) en proceso tras "
+                     f"{ESPERA_COLA_S:g} s de espera",
+                cabeceras={"Retry-After": "1"})
         try:
             resultado = motor_cli.ejecutar(imagen, filtros)
         except motor_cli.ErrorEntrada as error:
@@ -157,6 +183,8 @@ class Manejador(BaseHTTPRequestHandler):
             raise SolicitudRechazada(504, str(error)) from error
         except motor_cli.ErrorMotor as error:
             raise SolicitudRechazada(500, f"fallo interno del motor: {error}") from error
+        finally:
+            _CUPOS.release()
         self._responder(
             200, resultado.imagen, TIPO_BINARIO,
             {"X-Tiempo-Ms": f"{resultado.tiempo_ms:.3f}", "X-Hilos": str(resultado.hilos)},
@@ -180,7 +208,10 @@ def main() -> None:
     except motor_cli.ErrorMotor as error:
         print(f"aviso: motor no disponible al arrancar: {error}", file=sys.stderr, flush=True)
     servidor = ThreadingHTTPServer(("0.0.0.0", PUERTO), Manejador)
-    print(f"trabajador escuchando en :{PUERTO}", file=sys.stderr, flush=True)
+    print(f"trabajador escuchando en :{PUERTO} (MAX_EN_VUELO={MAX_EN_VUELO}, "
+          f"ESPERA_COLA_S={ESPERA_COLA_S:g}, "
+          f"OMP_NUM_THREADS={os.environ.get('OMP_NUM_THREADS', 'sin fijar')})",
+          file=sys.stderr, flush=True)
     servidor.serve_forever()
 
 

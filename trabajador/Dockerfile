@@ -26,10 +26,17 @@ WORKDIR /app
 COPY trabajador/motor_cli.py trabajador/servidor.py ./
 
 # Sin estado: no se declara VOLUME y el servidor no escribe en disco.
+# Presupuesto de CPU por réplica: MAX_EN_VUELO procesos del motor a la vez, cada
+# uno con OMP_NUM_THREADS hilos (2 x 1 = 2 hilos). Sin fijarlo, cada réplica
+# usaría todos los núcleos de la máquina y varias réplicas en el mismo host se
+# sobresuscribirían. Compose o Kubernetes pueden cambiarlo por variable.
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     MOTOR_BIN=/usr/local/bin/motor \
-    PUERTO=8000
+    PUERTO=8000 \
+    OMP_NUM_THREADS=2 \
+    MAX_EN_VUELO=1 \
+    ESPERA_COLA_S=30
 
 USER trabajador
 EXPOSE 8000
