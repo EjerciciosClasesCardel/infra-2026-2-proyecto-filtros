@@ -9,7 +9,7 @@ Este archivo resume el estado del proyecto hasta la sección 7 del enunciado:
 - el despliegue local con Docker Compose y el despliegue en GKE.
 
 El flujo de GitHub Actions se ejecutó en GitHub con el clúster apagado y encendido,
-y SonarQube no está implementado.
+y SonarQube se ejecutó en un contenedor local, con dos hallazgos corregidos.
 
 ## 1. Los filtros y su corrección
 
@@ -173,7 +173,13 @@ disco.
   clúster por el punto DNS y el `rollout` 3/3 (corrida `47551688422`), y con el
   clúster apagado el flujo publica pero declara que no desplegó (corrida
   `47547942806`). Queda pendiente solo el gasto de la sesión del tablero.
-- **SonarQube (sección 9).** No hay análisis estático.
+- **SonarQube (sección 9): análisis local, sin C++.** Se analizó con la imagen oficial
+  `sonarqube:community` y el escáner oficial ([03-despliegue.md](./03-despliegue.md) §7): 6
+  hallazgos antes, 1 después de corregir dos reglas de Kubernetes (token de la API montado sin
+  uso y falta de límite de disco efímero). La edición Community **no analiza C++**, así que el
+  motor queda sin análisis de Sonar y se controla solo con `-Wall -Wextra -Werror` y las
+  pruebas byte a byte. Queda abierto `python:S5332` (HTTP sin TLS entre pods, aceptado por ser
+  tráfico interno `ClusterIP`). El flujo `calidad.yml` no se ejecutó en GitHub.
 - **Dos máquinas distintas.** Las mediciones del motor (Ryzen 5 4600G, WSL2) y
   las del servicio (Ryzen 5 5500U, Ubuntu nativo) salen de equipos diferentes;
   sus cifras absolutas no se comparan.

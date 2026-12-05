@@ -1,0 +1,333 @@
+{
+ "components": [
+  {
+   "enabled": true,
+   "key": "ipd-filtros:trabajador/servidor.py",
+   "longName": "trabajador/servidor.py",
+   "name": "servidor.py",
+   "path": "trabajador/servidor.py",
+   "qualifier": "FIL"
+  },
+  {
+   "enabled": true,
+   "key": "ipd-filtros:deploy/nube/02-trabajador-deployment.yaml",
+   "longName": "deploy/nube/02-trabajador-deployment.yaml",
+   "name": "02-trabajador-deployment.yaml",
+   "path": "deploy/nube/02-trabajador-deployment.yaml",
+   "qualifier": "FIL"
+  },
+  {
+   "enabled": true,
+   "key": "ipd-filtros",
+   "longName": "Filtros de imagen paralelos (IPD)",
+   "name": "Filtros de imagen paralelos (IPD)",
+   "qualifier": "TRK"
+  },
+  {
+   "enabled": true,
+   "key": "ipd-filtros:deploy/nube/05-despachador-job.yaml",
+   "longName": "deploy/nube/05-despachador-job.yaml",
+   "name": "05-despachador-job.yaml",
+   "path": "deploy/nube/05-despachador-job.yaml",
+   "qualifier": "FIL"
+  }
+ ],
+ "effortTotal": 165,
+ "facets": [],
+ "issues": [
+  {
+   "cleanCodeAttribute": "COMPLETE",
+   "cleanCodeAttributeCategory": "INTENTIONAL",
+   "codeVariants": [],
+   "component": "ipd-filtros:deploy/nube/02-trabajador-deployment.yaml",
+   "creationDate": "2026-12-05T07:07:00+0000",
+   "debt": "1h",
+   "effort": "1h",
+   "flows": [],
+   "fromSonarQubeUpdate": false,
+   "hash": "d9e939dad9db0fbf12a7e7ed37d92d0f",
+   "impacts": [
+    {
+     "severity": "MEDIUM",
+     "softwareQuality": "SECURITY"
+    },
+    {
+     "severity": "MEDIUM",
+     "softwareQuality": "MAINTAINABILITY"
+    }
+   ],
+   "internalTags": [],
+   "issueStatus": "OPEN",
+   "key": "a94334bd-1ef8-406e-82cc-862120b428f9",
+   "line": 53,
+   "linkedTicketStatus": "NOT_LINKED",
+   "message": "Bind this resource's automounted service account to RBAC or disable automounting.",
+   "messageFormattings": [],
+   "prioritizedRule": false,
+   "project": "ipd-filtros",
+   "quickFixAvailable": false,
+   "rule": "kubernetes:S6865",
+   "scope": "MAIN",
+   "severity": "MAJOR",
+   "status": "OPEN",
+   "tags": [],
+   "textRange": {
+    "endLine": 53,
+    "endOffset": 16,
+    "startLine": 53,
+    "startOffset": 6
+   },
+   "type": "VULNERABILITY",
+   "updateDate": "2026-12-05T18:36:11+0000"
+  },
+  {
+   "cleanCodeAttribute": "COMPLETE",
+   "cleanCodeAttributeCategory": "INTENTIONAL",
+   "codeVariants": [],
+   "component": "ipd-filtros:deploy/nube/02-trabajador-deployment.yaml",
+   "creationDate": "2026-12-05T07:07:00+0000",
+   "debt": "5min",
+   "effort": "5min",
+   "flows": [],
+   "fromSonarQubeUpdate": false,
+   "hash": "4fa613d4d9c022c03579cfe975848999",
+   "impacts": [
+    {
+     "severity": "MEDIUM",
+     "softwareQuality": "RELIABILITY"
+    },
+    {
+     "severity": "MEDIUM",
+     "softwareQuality": "MAINTAINABILITY"
+    }
+   ],
+   "internalTags": [],
+   "issueStatus": "OPEN",
+   "key": "0c337b59-3e28-4e7a-94d6-d717ea3684ae",
+   "line": 54,
+   "linkedTicketStatus": "NOT_LINKED",
+   "message": "Specify a storage request for this container.",
+   "messageFormattings": [],
+   "prioritizedRule": false,
+   "project": "ipd-filtros",
+   "quickFixAvailable": false,
+   "rule": "kubernetes:S6897",
+   "scope": "MAIN",
+   "severity": "MAJOR",
+   "status": "OPEN",
+   "tags": [],
+   "textRange": {
+    "endLine": 54,
+    "endOffset": 14,
+    "startLine": 54,
+    "startOffset": 10
+   },
+   "type": "CODE_SMELL",
+   "updateDate": "2026-12-05T18:36:11+0000"
+  },
+  {
+   "cleanCodeAttribute": "COMPLETE",
+   "cleanCodeAttributeCategory": "INTENTIONAL",
+   "codeVariants": [],
+   "component": "ipd-filtros:deploy/nube/05-despachador-job.yaml",
+   "creationDate": "2026-12-05T07:07:00+0000",
+   "debt": "1h",
+   "effort": "1h",
+   "flows": [],
+   "fromSonarQubeUpdate": false,
+   "hash": "d9e939dad9db0fbf12a7e7ed37d92d0f",
+   "impacts": [
+    {
+     "severity": "MEDIUM",
+     "softwareQuality": "SECURITY"
+    },
+    {
+     "severity": "MEDIUM",
+     "softwareQuality": "MAINTAINABILITY"
+    }
+   ],
+   "internalTags": [],
+   "issueStatus": "OPEN",
+   "key": "3f50d326-514b-4c8f-a394-224248792f22",
+   "line": 33,
+   "linkedTicketStatus": "NOT_LINKED",
+   "message": "Bind this resource's automounted service account to RBAC or disable automounting.",
+   "messageFormattings": [],
+   "prioritizedRule": false,
+   "project": "ipd-filtros",
+   "quickFixAvailable": false,
+   "rule": "kubernetes:S6865",
+   "scope": "MAIN",
+   "severity": "MAJOR",
+   "status": "OPEN",
+   "tags": [],
+   "textRange": {
+    "endLine": 33,
+    "endOffset": 16,
+    "startLine": 33,
+    "startOffset": 6
+   },
+   "type": "VULNERABILITY",
+   "updateDate": "2026-12-05T18:36:11+0000"
+  },
+  {
+   "cleanCodeAttribute": "COMPLETE",
+   "cleanCodeAttributeCategory": "INTENTIONAL",
+   "codeVariants": [],
+   "component": "ipd-filtros:deploy/nube/05-despachador-job.yaml",
+   "creationDate": "2026-12-05T07:07:00+0000",
+   "debt": "5min",
+   "effort": "5min",
+   "flows": [
+    {
+     "locations": [
+      {
+       "component": "ipd-filtros:deploy/nube/05-despachador-job.yaml",
+       "msg": "for this volume mount",
+       "msgFormattings": [],
+       "textRange": {
+        "endLine": 72,
+        "endOffset": 19,
+        "startLine": 72,
+        "startOffset": 15
+       }
+      }
+     ]
+    }
+   ],
+   "fromSonarQubeUpdate": false,
+   "hash": "2806f10f74c0af8a529e07b1853f0085",
+   "impacts": [
+    {
+     "severity": "MEDIUM",
+     "softwareQuality": "SECURITY"
+    },
+    {
+     "severity": "MEDIUM",
+     "softwareQuality": "MAINTAINABILITY"
+    }
+   ],
+   "internalTags": [],
+   "issueStatus": "OPEN",
+   "key": "14ca08fe-bea2-4b8b-986c-ca02c156d71c",
+   "line": 34,
+   "linkedTicketStatus": "NOT_LINKED",
+   "message": "Specify a storage limit for this container.",
+   "messageFormattings": [],
+   "prioritizedRule": false,
+   "project": "ipd-filtros",
+   "quickFixAvailable": false,
+   "rule": "kubernetes:S6870",
+   "scope": "MAIN",
+   "severity": "MAJOR",
+   "status": "OPEN",
+   "tags": [],
+   "textRange": {
+    "endLine": 34,
+    "endOffset": 14,
+    "startLine": 34,
+    "startOffset": 10
+   },
+   "type": "VULNERABILITY",
+   "updateDate": "2026-12-05T18:36:11+0000"
+  },
+  {
+   "cleanCodeAttribute": "COMPLETE",
+   "cleanCodeAttributeCategory": "INTENTIONAL",
+   "codeVariants": [],
+   "component": "ipd-filtros:deploy/nube/05-despachador-job.yaml",
+   "creationDate": "2026-12-05T07:07:00+0000",
+   "debt": "5min",
+   "effort": "5min",
+   "flows": [],
+   "fromSonarQubeUpdate": false,
+   "hash": "2806f10f74c0af8a529e07b1853f0085",
+   "impacts": [
+    {
+     "severity": "MEDIUM",
+     "softwareQuality": "RELIABILITY"
+    },
+    {
+     "severity": "MEDIUM",
+     "softwareQuality": "MAINTAINABILITY"
+    }
+   ],
+   "internalTags": [],
+   "issueStatus": "OPEN",
+   "key": "47880342-d8e0-4d43-8221-383a7996d6d0",
+   "line": 34,
+   "linkedTicketStatus": "NOT_LINKED",
+   "message": "Specify a storage request for this container.",
+   "messageFormattings": [],
+   "prioritizedRule": false,
+   "project": "ipd-filtros",
+   "quickFixAvailable": false,
+   "rule": "kubernetes:S6897",
+   "scope": "MAIN",
+   "severity": "MAJOR",
+   "status": "OPEN",
+   "tags": [],
+   "textRange": {
+    "endLine": 34,
+    "endOffset": 14,
+    "startLine": 34,
+    "startOffset": 10
+   },
+   "type": "CODE_SMELL",
+   "updateDate": "2026-12-05T18:36:11+0000"
+  },
+  {
+   "cleanCodeAttribute": "COMPLETE",
+   "cleanCodeAttributeCategory": "INTENTIONAL",
+   "codeVariants": [],
+   "component": "ipd-filtros:trabajador/servidor.py",
+   "creationDate": "2026-12-04T07:14:42+0000",
+   "debt": "30min",
+   "effort": "30min",
+   "flows": [],
+   "fromSonarQubeUpdate": false,
+   "hash": "4136ff1b945b0f4fe85bd50228e11071",
+   "impacts": [
+    {
+     "severity": "LOW",
+     "softwareQuality": "SECURITY"
+    }
+   ],
+   "internalTags": [],
+   "issueStatus": "OPEN",
+   "key": "51803b60-0686-417d-9ad9-44016bf39324",
+   "line": 215,
+   "linkedTicketStatus": "NOT_LINKED",
+   "message": "Using HTTP protocol is insecure. Use HTTPS instead.",
+   "messageFormattings": [],
+   "prioritizedRule": false,
+   "project": "ipd-filtros",
+   "quickFixAvailable": false,
+   "rule": "python:S5332",
+   "scope": "MAIN",
+   "severity": "MINOR",
+   "status": "OPEN",
+   "tags": [
+    "cwe",
+    "cryptography",
+    "former-hotspot"
+   ],
+   "textRange": {
+    "endLine": 215,
+    "endOffset": 28,
+    "startLine": 215,
+    "startOffset": 4
+   },
+   "type": "VULNERABILITY",
+   "updateDate": "2026-12-05T18:36:11+0000"
+  }
+ ],
+ "p": 1,
+ "paging": {
+  "pageIndex": 1,
+  "pageSize": 500,
+  "total": 6
+ },
+ "ps": 500,
+ "total": 6
+}

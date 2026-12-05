@@ -11,6 +11,7 @@ sin medir lo dice.
 | Presupuesto de CPU por réplica (`OMP_NUM_THREADS`, `MAX_EN_VUELO`) | Hecho y probado |
 | `deploy/local/docker-compose.yml` y medición con 1 y 4 trabajadores | Hecho y medido (§4) |
 | Flujo de GitHub Actions (`.github/workflows/ci-cd.yml`) | Ejecutado en GitHub: pruebas, publicación de imágenes y rama «clúster apagado» verificadas (§6.6). Verificada también la corrida con el clúster encendido: acceso por DNS, permisos y `rollout status` (§6.6) |
+| SonarQube (`sonar-project.properties`, `calidad/`, `.github/workflows/calidad.yml`) | Análisis local ejecutado antes y después de corregir 2 hallazgos de Kubernetes (§7); C++ no lo analiza la edición Community; el flujo de GitHub sin ejecutar |
 | Manifiestos y scripts de `deploy/nube/` | Desplegados y medidos en GKE con 1 y 3 réplicas y con 1, 2 y 3 hilos por réplica (§5.5 y §5.6); clúster eliminado tras cada sesión. Gasto: USD 0.25 la primera sesión; la segunda, pendiente (§5.5) |
 
 ## 1. Imágenes
@@ -815,3 +816,184 @@ Sin verificar:
   mediciones se hicieron con `medir.sh`.
 - El plan alternativo (autorizar temporalmente la IP del ejecutor) no hizo falta y
   no está implementado.
+
+
+## 7. Calidad de código con SonarQube
+
+### 7.1 Cómo está integrado
+
+Hay dos piezas versionadas y las dos usan las herramientas oficiales de SonarSource, sin la
+aplicación del Marketplace de GitHub ni configuración manual fuera del repositorio:
+
+| Pieza | Archivo | Qué hace |
+|---|---|---|
+| Configuración del proyecto | `sonar-project.properties` | Qué se analiza (`sonar.sources`, `sonar.tests`, exclusiones). **No contiene token ni contraseña.** |
+| Servidor y escáner en contenedor | `calidad/docker-compose.yml`, `calidad/analizar.sh` | Levanta la imagen oficial `sonarqube:community` en `127.0.0.1:9000`, ejecuta `sonarsource/sonar-scanner-cli`, exporta la evidencia a `calidad/evidencia/` y apaga todo. |
+| Escáner en GitHub Actions | `.github/workflows/calidad.yml` | Ejecuta la imagen oficial del escáner (fijada por digest) contra el servidor de `SONAR_HOST_URL`, con el token en el secreto `SONAR_TOKEN`. |
+
+Las dos ejecuciones son *válidas* según el enunciado porque el escáner lee el
+`sonar-project.properties` del repositorio y el servidor es la imagen oficial (contenedor) o uno
+al que el flujo apunta con un secreto. Para repetir el análisis local:
+
+```console
+$ bash calidad/analizar.sh                    # levanta, analiza, exporta y apaga
+$ ETIQUETA=despues bash calidad/analizar.sh   # nombre de los archivos de evidencia
+$ MANTENER=1 bash calidad/analizar.sh         # deja el servidor en http://127.0.0.1:9000
+$ bash calidad/analizar.sh apagar             # lo apaga y borra
+```
+
+Las imágenes quedaron fijadas por digest en esta sesión:
+`sonarqube@sha256:94ee8e7807f7eabc591eb00000a71d6d4e13327e631a3af0cd9b8abe2d3d6be6` y
+`sonar-scanner-cli@sha256:8bb84373f00346f9a579adb7ccb2999f8cd050ab7167fa9ae08a16069de03c84`
+(esta última es la que usa `calidad.yml`).
+
+**Qué se analiza y qué no.** El escáner reportó 7 archivos de Python, 6 manifiestos de
+Kubernetes y los Dockerfiles. **No analiza el motor en C++**: el servidor lo avisa con
+`8 unanalyzed C++ files were detected ... C++ cannot be analyzed with your current SonarQube
+edition` (el análisis de C/C++ es de la edición Developer en adelante). El motor se
+sigue controlando con `-Wall -Wextra -Werror` y con la comparación byte a byte (§6.1), pero **sin
+análisis de Sonar**. Tampoco analizó los scripts de `deploy/nube/*.sh`.
+
+### 7.2 Secretos y credenciales
+
+| Dato | Dónde vive | En el repositorio |
+|---|---|---|
+| `SONAR_TOKEN` (CI) | **Secreto** de GitHub (Settings > Secrets and variables > Actions > Secrets) | No |
+| `SONAR_HOST_URL`, `SONAR_ORGANIZATION`, `SONAR_PROJECT_KEY` (CI) | Variables de GitHub (no son credenciales) | No |
+| Contraseña y token del servidor local | Se generan al azar en cada ejecución; el token queda en `calidad/sonar-token.local` (ignorado por git) y se borra al apagar | No |
+
+`calidad/analizar.sh` contiene la cadena `admin:admin`: es la credencial de fábrica de un contenedor
+desechable que escucha solo en `127.0.0.1`, y lo primero que hace el script es cambiarla por una
+contraseña aleatoria. Se revisó el árbol de archivos nuevos y versionados buscando tokens
+(`sqa_`, `squ_`, `sqp_`), contraseñas y llaves, y no hay ninguno; `.gitignore` ya excluye
+`sonar-token*`. SonarQube copia a cada hallazgo el correo del autor del commit; el script lo
+elimina al exportar, para que la evidencia versionada no lleve datos personales.
+
+### 7.3 Evidencia del análisis
+
+Dos análisis con el mismo servidor y la misma configuración: antes y después de corregir
+(`calidad/evidencia/antes-*.json` y `despues-*.json`: hallazgos, medidas y estado de la
+puerta de calidad).
+
+| Medida | Antes | Después |
+|---|---|---|
+| Hallazgos abiertos | 6 | 1 |
+| Vulnerabilidades | 4 | 1 |
+| *Code smells* | 2 | 0 |
+| Calificación de seguridad | C | B |
+| Errores (*bugs*) | 0 | 0 |
+| Líneas de código analizadas | 840 | 846 |
+| Duplicación | 0.0 % | 0.0 % |
+| Puerta de calidad | OK | OK |
+
+Los hallazgos del primer análisis:
+
+| Regla | Archivo | Línea | Mensaje |
+|---|---|---|---|
+| `kubernetes:S6865` | `deploy/nube/02-trabajador-deployment.yaml` | 53 | Bind this resource's automounted service account to RBAC or disable automounting |
+| `kubernetes:S6897` | `deploy/nube/02-trabajador-deployment.yaml` | 54 | Specify a storage request for this container |
+| `kubernetes:S6865` | `deploy/nube/05-despachador-job.yaml` | 33 | Bind this resource's automounted service account to RBAC or disable automounting |
+| `kubernetes:S6870` | `deploy/nube/05-despachador-job.yaml` | 34 | Specify a storage limit for this container |
+| `kubernetes:S6897` | `deploy/nube/05-despachador-job.yaml` | 34 | Specify a storage request for this container |
+| `python:S5332` | `trabajador/servidor.py` | 215 | Using HTTP protocol is insecure. Use HTTPS instead |
+
+### 7.4 Hallazgos corregidos (antes y después)
+
+**Hallazgo 1 — `kubernetes:S6865`: el pod montaba el token de la API de Kubernetes sin usarlo.**
+Ni el trabajador ni el despachador hablan con la API del clúster (solo se hablan entre sí por
+HTTP), pero Kubernetes monta por defecto un token de la cuenta de servicio en cada pod. Si
+un proceso del pod se viera comprometido, tendría credenciales del clúster. Se aplica en los
+dos manifiestos.
+
+Antes (`02-trabajador-deployment.yaml`):
+
+```yaml
+    spec:
+      terminationGracePeriodSeconds: 5
+      securityContext:
+        runAsNonRoot: true
+```
+
+Después:
+
+```yaml
+    spec:
+      terminationGracePeriodSeconds: 5
+      # El trabajador no habla con la API de Kubernetes: sin token montado, un
+      # proceso comprometido dentro del pod no recibe credenciales del clúster
+      # (SonarQube kubernetes:S6865).
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+```
+
+El mismo cambio, con su comentario, va en `05-despachador-job.yaml` después de
+`restartPolicy: Never`.
+
+**Hallazgo 2 — `kubernetes:S6897` y `kubernetes:S6870`: sin solicitud ni límite de disco efímero.**
+Los contenedores declaraban CPU y memoria, pero no disco efímero. Un contenedor que escribe
+sin límite (por ejemplo, un bucle de errores en el registro) puede llenar el disco del nodo y
+provocar desalojos de otros pods. Ninguno de los dos escribe en ese disco en la operación
+normal (raíz de solo lectura; el lote va al PVC), así que se pide poco y se limita.
+
+Antes (`02-trabajador-deployment.yaml`):
+
+```yaml
+          resources:
+            requests:
+              cpu: "2"
+              memory: 256Mi
+            limits:
+              cpu: 2500m
+              memory: 256Mi
+```
+
+Después:
+
+```yaml
+          resources:
+            requests:
+              cpu: "2"
+              memory: 256Mi
+              # Disco efímero: el trabajador no escribe nada (raíz de solo lectura,
+              # sin volúmenes); solo cuentan sus registros. El límite evita que un
+              # bucle de errores llene el disco del nodo (kubernetes:S6897).
+              ephemeral-storage: 64Mi
+            limits:
+              cpu: 2500m
+              memory: 256Mi
+              ephemeral-storage: 256Mi
+```
+
+El Job del despachador recibe `ephemeral-storage: 64Mi` de solicitud y `256Mi` de límite, con
+su CPU y memoria sin cambios.
+
+**Hallazgo que se deja abierto — `python:S5332` (`trabajador/servidor.py:215`).** El servidor
+del trabajador habla HTTP sin TLS. Se acepta porque el trabajador solo se publica como
+`ClusterIP` (sin IP externa, §5.1) y lo consume el despachador dentro del clúster; el cifrado
+entre pods correspondería a una malla de servicio o a un Ingress con TLS, que queda fuera del
+alcance del proyecto. No se oculta con `NOSONAR`: sigue visible en el informe.
+
+### 7.5 Que nada se rompió
+
+El código de Python y de C++ **no cambió**; solo los manifiestos. Aun así, se verificó:
+
+- Compilación del motor con `-Wall -Wextra -Werror`: 0 avisos. `make -C motor test`: 46
+  comprobaciones correctas y «todas las pruebas pasaron» (la comparación byte a byte de la
+  salida paralela contra la secuencial incluida). Pruebas de concurrencia y del despachador: `TODO OK`.
+- Los manifiestos corregidos se aplicaron en un clúster local `kind` (sin tocar Google Cloud):
+  el trabajador quedó `Ready` con `/readyz` respondiendo `listo: motor ok hilos=2`; dentro
+  del pod **no existe** `/var/run/secrets/kubernetes.io/serviceaccount`; los recursos quedaron
+  con `ephemeral-storage` de 64Mi/256Mi; y el Job del despachador procesó 8/8 imágenes (lote
+  reducido a 256x256 para la prueba) y escribió su fila en el PVC.
+- **No se desplegaron en GKE**: el clúster está apagado y esta tarea no gastó crédito.
+
+### 7.6 Coste y límites
+
+El servidor local usa unos 2 GB de memoria mientras corre y el análisis dura unos 14 s; no toca
+Google Cloud. Las dos imágenes ocupan unos 3.9 GB en disco (`docker rmi` las quita).
+
+**Sin verificar:** el flujo `calidad.yml` no se ha ejecutado en GitHub. Necesita un servidor
+alcanzable desde Internet (SonarCloud o uno propio), la variable `SONAR_HOST_URL` y el secreto
+`SONAR_TOKEN`; sin ellos se omite con un aviso y no falla. Además, `cognitive_complexity`
+total del proyecto es 127 y no se atendió.

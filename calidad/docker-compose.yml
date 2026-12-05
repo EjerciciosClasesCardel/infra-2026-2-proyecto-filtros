@@ -1,0 +1,16 @@
+# SonarQube Community local, solo para analizar el repositorio (punto 9).
+#   bash calidad/analizar.sh        # levanta, analiza, exporta la evidencia y apaga
+#
+# Consume ~2 GB de RAM mientras corre y no toca Google Cloud: no cuesta crédito.
+# Escucha solo en 127.0.0.1. Sin volúmenes con nombre: al apagar se borra todo.
+services:
+  sonarqube:
+    image: sonarqube:community
+    ports:
+      - "127.0.0.1:9000:9000"
+    environment:
+      # Elasticsearch embebido exige vm.max_map_count alto; en un portátil se omite la
+      # comprobación (es un servidor desechable de un solo usuario).
+      SONAR_ES_BOOTSTRAP_CHECKS_DISABLE: "true"
+    tmpfs:
+      - /opt/sonarqube/temp

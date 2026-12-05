@@ -26,6 +26,8 @@ mediciones/       las tablas que alimentan el informe
 deploy/local/     el servicio completo con Docker Compose
 deploy/nube/      los manifiestos y scripts del clúster (GKE)
 .github/workflows/ el flujo de integración y despliegue continuos
+calidad/          SonarQube local (contenedor), su script y la evidencia del análisis
+sonar-project.properties  configuración del análisis de calidad
 docs/             el informe, en cuatro archivos más el índice
 ```
 
@@ -164,6 +166,16 @@ $ docker compose -f deploy/local/docker-compose.yml up --build \
 Resultado medido (mediana de 5 corridas, 64 imágenes, 2 hilos por trabajador):
 **24.08 imágenes/s con 1 trabajador y 57.04 con 4** (speedup 2.37). El análisis
 está en [`docs/03-despliegue.md`](docs/03-despliegue.md) §4.
+
+## Calidad de código (SonarQube)
+
+[`sonar-project.properties`](sonar-project.properties) configura el análisis; `bash calidad/analizar.sh`
+levanta SonarQube Community en un contenedor local (solo `127.0.0.1`), ejecuta el escáner oficial,
+exporta la evidencia a [`calidad/evidencia/`](calidad/evidencia) y lo apaga. El flujo
+[`calidad.yml`](.github/workflows/calidad.yml) hace lo mismo en GitHub con el secreto `SONAR_TOKEN`.
+Pasó de 6 a 1 hallazgo corrigiendo dos reglas de los manifiestos de Kubernetes; la edición
+Community no analiza el motor en C++. Detalle, antes y después en
+[`docs/03-despliegue.md`](docs/03-despliegue.md) §7.
 
 ## Integración y despliegue continuos (GitHub Actions)
 
