@@ -176,8 +176,9 @@ secretos** en el repositorio ni en GitHub, solo cuatro variables (ver
 [`docs/03-despliegue.md`](docs/03-despliegue.md) §6.3).
 
 El clúster solo se enciende para medir; con el clúster apagado el flujo publica las imágenes
-y declara explícitamente que no desplegó. **Estado: el flujo está escrito y sus pasos de
-prueba se ejecutaron en local, pero todavía no se ejecutó en GitHub.**
+y declara explícitamente que no desplegó. **Estado: verificado en GitHub** con el clúster apagado
+(publica y declara que no desplegó) y con el clúster encendido (despliegue con `rollout status`
+3/3); evidencia en [`docs/03-despliegue.md`](docs/03-despliegue.md) §6.6.
 
 ## Desplegar en GKE
 
