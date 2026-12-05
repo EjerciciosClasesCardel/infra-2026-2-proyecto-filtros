@@ -1,0 +1,29 @@
+services:
+  trabajador:
+    build:
+      context: ../../
+      dockerfile: trabajador/Dockerfile
+    environment:
+      OMP_NUM_THREADS: "2"
+
+  despachador:
+    build:
+      context: ../../
+      dockerfile: despachador/Dockerfile
+    environment:
+      URL_TRABAJADOR: "http://trabajador:8000"
+      CONCURRENCIA: "8"
+      ENTORNO: "local"
+      TRABAJADORES: "1"
+    volumes:
+      - lote:/datos
+    depends_on:
+      - trabajador
+
+volumes:
+  lote:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: ./
