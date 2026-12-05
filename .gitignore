@@ -16,5 +16,9 @@ motor/arnes
 __pycache__/
 *.pyc
 
-# Lote y salidas del despachador
-/datos/
+# Lote y salidas del despachador. Las carpetas se versionan vacías (con
+# .gitkeep) para que Compose las monte con el dueño del usuario y no como root.
+/datos/entrada/*
+/datos/salida/*
+!/datos/entrada/.gitkeep
+!/datos/salida/.gitkeep

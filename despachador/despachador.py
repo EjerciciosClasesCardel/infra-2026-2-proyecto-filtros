@@ -6,7 +6,10 @@ salidas y reporta el throughput. Solo usa la biblioteca estándar.
 
 El despachador NO conoce cuántos trabajadores hay ni dónde están: envía todo
 a URL_TRABAJADOR y la capa de red (DNS de Docker Compose o Service de
-Kubernetes) elige la réplica. TRABAJADORES es solo una etiqueta del reporte.
+Kubernetes) elige la réplica. TRABAJADORES es solo una etiqueta del reporte;
+con TRABAJADORES=auto la etiqueta se toma de cuántas direcciones distintas
+resuelve el nombre del servicio (una por réplica en Compose), para que la
+fila del CSV no dependa de repetir a mano el valor de --scale.
 """
 from __future__ import annotations
 
@@ -16,12 +19,13 @@ import logging
 import os
 import random
 import shutil
+import socket
 import statistics
 import subprocess
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from urllib.parse import quote, urlsplit
 
@@ -82,6 +86,7 @@ class Config:
     archivo_csv: Path
     entorno: str
     trabajadores: int
+    trabajadores_auto: bool
     preparar_lote: str
     lote_imagenes: int
     lote_ancho: int
@@ -105,6 +110,7 @@ class Config:
         filtros = os.environ.get("FILTROS", "gris,gaussiano,sobel,otsu").strip()
         if not filtros:
             raise ErrorConfiguracion("FILTROS no puede estar vacío")
+        trabajadores_auto = os.environ.get("TRABAJADORES", "").strip().lower() == "auto"
         modo = os.environ.get("PREPARAR_LOTE", "auto").strip().lower()
         if modo not in MODOS_PREPARACION:
             raise ErrorConfiguracion(
@@ -120,7 +126,8 @@ class Config:
             dir_salida=Path(os.environ.get("DIR_SALIDA", "/datos/salida")),
             archivo_csv=Path(os.environ.get("ARCHIVO_MEDICIONES", "mediciones/servicio.csv")),
             entorno=os.environ.get("ENTORNO", "local").strip() or "local",
-            trabajadores=_entero("TRABAJADORES", 1),
+            trabajadores=1 if trabajadores_auto else _entero("TRABAJADORES", 1),
+            trabajadores_auto=trabajadores_auto,
             preparar_lote=modo,
             lote_imagenes=_entero("LOTE_IMAGENES", 64),
             lote_ancho=_entero("LOTE_ANCHO", 1024),
@@ -228,6 +235,17 @@ def esperar_listo(cfg: Config) -> None:
         time.sleep(1.0)
 
 
+def contar_replicas(cfg: Config) -> int:
+    """Direcciones distintas a las que resuelve el nombre del servicio (>= 1)."""
+    try:
+        direcciones = {info[4][0] for info in
+                       socket.getaddrinfo(cfg.host, cfg.puerto, socket.AF_INET, socket.SOCK_STREAM)}
+    except OSError as exc:
+        log.warning("no se pudo resolver %s para contar réplicas (%s); se declara 1", cfg.host, exc)
+        return 1
+    return max(1, len(direcciones))
+
+
 def enviar(cfg: Config, datos: bytes) -> tuple[bytes, dict[str, str]]:
     """POST /procesar con una conexión nueva por intento (el balanceo es por petición)."""
     ruta = f"{cfg.prefijo}/procesar?filtros={quote(cfg.filtros, safe=',_')}"
@@ -325,7 +343,8 @@ def imprimir_resumen(cfg: Config, resultados: list[ResultadoImagen], segundos: f
         f"destino              : {cfg.url_trabajador}",
         f"filtros              : {cfg.filtros}",
         f"concurrencia         : {cfg.concurrencia}",
-        f"trabajadores (decl.) : {cfg.trabajadores}  (etiqueta del reporte; no se usa para enrutar)",
+        f"trabajadores (decl.) : {cfg.trabajadores}  (etiqueta del reporte; no se usa para enrutar)" +
+        (" [auto: contadas por DNS]" if cfg.trabajadores_auto else ""),
         f"imágenes ok/fallidas : {len(ok)}/{fallidas}",
         f"segundos             : {segundos:.3f}",
         f"throughput           : {throughput:.2f} imágenes/s",
@@ -382,6 +401,9 @@ def ejecutar(cfg: Config) -> int:
     log.info("lote: %d imágenes, filtros=%s, concurrencia=%d, destino=%s",
              len(archivos), cfg.filtros, cfg.concurrencia, cfg.url_trabajador)
     esperar_listo(cfg)
+    if cfg.trabajadores_auto:
+        cfg = replace(cfg, trabajadores=contar_replicas(cfg))
+        log.info("réplicas del trabajador detectadas por DNS: %d", cfg.trabajadores)
     resultados, segundos = procesar_lote(cfg, archivos)
     imprimir_resumen(cfg, resultados, segundos)
     fallidas = sum(1 for r in resultados if not r.ok)

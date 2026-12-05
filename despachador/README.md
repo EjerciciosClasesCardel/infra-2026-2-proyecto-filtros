@@ -17,7 +17,7 @@ Solo usa la biblioteca estándar de Python (≥ 3.9).
 | `DIR_ENTRADA` / `DIR_SALIDA` | `/datos/entrada` / `/datos/salida` | Carpetas del volumen |
 | `ARCHIVO_MEDICIONES` | `mediciones/servicio.csv` (en la imagen: `/mediciones/servicio.csv`) | CSV de rendimiento |
 | `ENTORNO` | `local` | Etiqueta de la columna `entorno` (p. ej. `local`, `compose`, `gke`) |
-| `TRABAJADORES` | `1` | Etiqueta de la columna `trabajadores`. **Solo informativa**: no se usa para enrutar |
+| `TRABAJADORES` | `1` | Etiqueta de la columna `trabajadores`. **Solo informativa**: no se usa para enrutar. Con `auto` se cuenta cuántas direcciones distintas resuelve el nombre de `URL_TRABAJADOR` (una por réplica en Compose) |
 | `PREPARAR_LOTE` | `auto` | `auto`: genera solo si la entrada no tiene imágenes · `solo`: completa las que falten y termina · `no`: nunca genera |
 | `LOTE_IMAGENES` / `LOTE_ANCHO` / `LOTE_ALTO` | `64` / `1024` / `1024` | Lote generado: `img_0000.ppm … img_0063.ppm` con semillas `0..N-1` |
 | `GENERAR_BIN` | `generar` del `PATH` | Binario `generar`; sin él se usa un generador de respaldo en Python (contenido distinto) |

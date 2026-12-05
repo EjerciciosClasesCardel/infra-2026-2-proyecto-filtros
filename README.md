@@ -23,7 +23,7 @@ motor/            el motor en C++ con OpenMP
 trabajador/       capa HTTP sobre el motor
 despachador/      reparto del lote
 mediciones/       las tablas que alimentan el informe
-deploy/local/     el servicio completo con Docker Compose (pendiente)
+deploy/local/     el servicio completo con Docker Compose
 deploy/nube/      los manifiestos del clúster (pendiente)
 docs/             el informe, en cuatro archivos más el índice
 ```
@@ -142,3 +142,24 @@ De ellas depende que la comparación byte a byte signifique algo.
 3. **Las reducciones son sobre enteros.** El histograma acumula contadores
    enteros y Otsu trabaja sobre el histograma, así que el resultado no depende
    del orden en que los hilos acumulen.
+
+## Levantar el servicio completo (Docker Compose)
+
+Una sola orden desde la raíz. No hace falta preparar nada: con `datos/entrada/`
+vacía, el despachador genera el lote de 64 imágenes de 1024x1024 y lo procesa
+con la cadena `gris,gaussiano,sobel,otsu`.
+
+```console
+$ docker compose -f deploy/local/docker-compose.yml up --build \
+    --scale trabajador=4 --abort-on-container-exit --exit-code-from despachador
+```
+
+- `--scale trabajador=N` elige el número de trabajadores (1 y 4 en la medición).
+- Las salidas quedan en `datos/salida/` y la fila de rendimiento en
+  `mediciones/servicio.csv` (`entorno,trabajadores,concurrencia,imagenes,segundos`).
+- Si tu usuario no es el 1000, antepón `USUARIO_UID=$(id -u) USUARIO_GID=$(id -g)`.
+- Para limpiar: `docker compose -f deploy/local/docker-compose.yml down -v`.
+
+Resultado medido (mediana de 5 corridas, 64 imágenes, 2 hilos por trabajador):
+**24.08 imágenes/s con 1 trabajador y 57.04 con 4** (speedup 2.37). El análisis
+está en [`docs/03-despliegue.md`](docs/03-despliegue.md) §4.
