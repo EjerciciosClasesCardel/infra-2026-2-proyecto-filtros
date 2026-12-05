@@ -1,0 +1,21 @@
+16:10:45 INFO preparando lote de 64 imágenes 1024x1024 con binario /usr/local/bin/generar
+16:10:46 INFO lote listo: 64 imágenes creadas, 0 ya existían
+16:10:46 INFO lote: 64 imágenes, filtros=gris,gaussiano,sobel,otsu, concurrencia=8, destino=http://trabajador:8000
+16:10:48 INFO progreso: 16/64
+16:10:49 INFO progreso: 32/64
+16:10:50 INFO progreso: 48/64
+16:10:51 INFO progreso: 64/64
+=== Resumen del lote ===
+destino              : http://trabajador:8000
+filtros              : gris,gaussiano,sobel,otsu
+concurrencia         : 8
+trabajadores (decl.) : 1  (etiqueta del reporte; no se usa para enrutar)
+imágenes ok/fallidas : 64/0
+segundos             : 4.455
+throughput           : 14.36 imágenes/s
+latencia por imagen  : media 531.7 ms, máx 1587.0 ms
+tiempo del motor     : media 58.5 ms (X-Tiempo-Ms)
+hilos del motor      : 1 (X-Hilos)
+datos                : 201.3 MB enviados, 67.1 MB recibidos
+16:10:51 INFO fila anexada a /datos/servicio.csv
+16:10:51 INFO FILA_CSV gke-h1,1,8,64,4.455

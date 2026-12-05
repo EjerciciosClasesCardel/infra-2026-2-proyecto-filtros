@@ -39,10 +39,14 @@ spec:
         runAsGroup: 10001
         seccompProfile:
           type: RuntimeDefault
+      # Un pod por nodo es una condición de la medición, no una preferencia: con 1 hilo
+      # por réplica (1 CPU) caben varias réplicas en un nodo y, con ScheduleAnyway, el
+      # planificador puso dos juntas. Con DoNotSchedule y maxSkew 1, 3 réplicas en 3
+      # nodos quedan exactamente una por nodo.
       topologySpreadConstraints:
         - maxSkew: 1
           topologyKey: kubernetes.io/hostname
-          whenUnsatisfiable: ScheduleAnyway
+          whenUnsatisfiable: DoNotSchedule
           labelSelector:
             matchLabels:
               app: trabajador

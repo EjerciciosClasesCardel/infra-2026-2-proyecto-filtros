@@ -1,0 +1,20 @@
+16:12:17 INFO lote existente en /datos/entrada: 64 imágenes, no se genera nada
+16:12:17 INFO lote: 64 imágenes, filtros=gris,gaussiano,sobel,otsu, concurrencia=8, destino=http://trabajador:8000
+16:12:18 INFO progreso: 16/64
+16:12:19 INFO progreso: 32/64
+16:12:20 INFO progreso: 48/64
+16:12:21 INFO progreso: 64/64
+=== Resumen del lote ===
+destino              : http://trabajador:8000
+filtros              : gris,gaussiano,sobel,otsu
+concurrencia         : 8
+trabajadores (decl.) : 1  (etiqueta del reporte; no se usa para enrutar)
+imágenes ok/fallidas : 64/0
+segundos             : 3.743
+throughput           : 17.10 imágenes/s
+latencia por imagen  : media 442.2 ms, máx 511.3 ms
+tiempo del motor     : media 57.8 ms (X-Tiempo-Ms)
+hilos del motor      : 1 (X-Hilos)
+datos                : 201.3 MB enviados, 67.1 MB recibidos
+16:12:21 INFO fila anexada a /datos/servicio.csv
+16:12:21 INFO FILA_CSV gke-h1,1,8,64,3.743

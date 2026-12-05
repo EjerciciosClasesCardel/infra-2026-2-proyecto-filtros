@@ -10,7 +10,7 @@ sin medir lo dice.
 | Imágenes del trabajador y del despachador (`Dockerfile`) | Hecho y construido |
 | Presupuesto de CPU por réplica (`OMP_NUM_THREADS`, `MAX_EN_VUELO`) | Hecho y probado |
 | `deploy/local/docker-compose.yml` y medición con 1 y 4 trabajadores | Hecho y medido (§4) |
-| Manifiestos y scripts de `deploy/nube/` | Desplegados y medidos en GKE con 1 y 3 réplicas (§5); clúster eliminado. Gasto en el tablero de facturación: USD 0.25 (§5.5) |
+| Manifiestos y scripts de `deploy/nube/` | Desplegados y medidos en GKE con 1 y 3 réplicas y con 1, 2 y 3 hilos por réplica (§5.5 y §5.6); clúster eliminado tras cada sesión. Gasto: USD 0.25 la primera sesión; la segunda, pendiente (§5.5) |
 
 ## 1. Imágenes
 
@@ -320,10 +320,12 @@ Las cifras de GKE están en §5.5.
 ## 5. Kubernetes (GKE)
 
 **Estado:** los manifiestos se validaron primero en un clúster local de `kind`
-y luego se desplegaron en GKE, donde se midió el lote con 1 y 3 réplicas (§5.5).
-El clúster se eliminó al terminar y la verificación de que no queda nada está en
-`mediciones/evidencias/eliminacion-cluster.txt`. El gasto, tomado del tablero de
-facturación de GCP, se registra en §5.5.
+y luego se desplegaron en GKE en **dos sesiones**. En la primera se midió el lote
+con 1 y 3 réplicas (§5.5); en la segunda, con distintos hilos por réplica
+(§5.6). El clúster se eliminó al terminar cada una y la verificación de que no
+queda nada está en `mediciones/evidencias/eliminacion-cluster.txt` y
+`eliminacion-cluster-2.txt`. El gasto, tomado del tablero de facturación de GCP,
+se registra en §5.5; el de la segunda sesión está pendiente.
 
 ### 5.1 Qué hay en `deploy/nube/`
 
@@ -349,11 +351,11 @@ flowchart LR
 |---|---|---|
 | `00-namespace.yaml` | `Namespace filtros` | Borrarlo elimina el PVC y, con él, el disco de GCP. |
 | `01-configmap.yaml` | `ConfigMap filtros-config` | `OMP_NUM_THREADS=2`, `MAX_EN_VUELO=1`, `FILTROS`, `CONCURRENCIA=8`, `ENTORNO=gke`, `URL_TRABAJADOR`, `ESPERA_LISTO_S=120`, tamaño del lote. |
-| `02-trabajador-deployment.yaml` | `Deployment trabajador` | 3 réplicas, sondas `/healthz` (liveness) y `/readyz` (readiness), `requests` y `limits`, usuario 10001, sistema de archivos de solo lectura, sin capacidades. **No monta volúmenes.** |
+| `02-trabajador-deployment.yaml` | `Deployment trabajador` | 3 réplicas, sondas `/healthz` (liveness) y `/readyz` (readiness), `requests` y `limits`, un pod por nodo obligatorio (`topologySpreadConstraints` con `DoNotSchedule`), usuario 10001, sistema de archivos de solo lectura, sin capacidades. **No monta volúmenes.** |
 | `03-trabajador-service.yaml` | `Service trabajador` | `ClusterIP` :8000. Sin balanceador externo. |
 | `04-lote-pvc.yaml` | `PersistentVolumeClaim lote` | 10 GiB `ReadWriteOnce`, clase por defecto (`standard-rwo` en GKE). Solo lo monta el Job. |
 | `05-despachador-job.yaml` | `Job despachador` | Procesa el lote y termina. `backoffLimit: 0` y `activeDeadlineSeconds: 900`. |
-| `publicar.sh` · `aplicar.sh` · `medir.sh` · `cluster.sh` | Scripts | Publicar imágenes, aplicar manifiestos, medir con $R$ réplicas y crear o eliminar el clúster. |
+| `publicar.sh` · `aplicar.sh` · `medir.sh` · `cluster.sh` | Scripts | Publicar imágenes, aplicar manifiestos, medir con $R$ réplicas de $h$ hilos (`HILOS`) y crear o eliminar el clúster. |
 
 Las imágenes llevan como etiqueta el SHA del commit. `publicar.sh` crea el
 repositorio de Artifact Registry con `--immutable-tags`, exige el árbol limpio
@@ -442,9 +444,11 @@ el despliegue real y cada uno se resolvió con una orden, no con la consola:
 | `kubectl`: `i/o timeout` contra el plano de control | Con nodos privados la lista de redes autorizadas se crea vacía. | `--master-authorized-networks` con la IP desde la que se corre `kubectl` (variable `REDES_AUTORIZADAS`). |
 | Pods en `ErrImagePull` con `403 Forbidden` al pedir el token | La cuenta de servicio de los nodos no podía leer el repositorio. | Rol `roles/artifactregistry.reader` sobre el repositorio `filtros`, que `cluster.sh crear` ahora concede. |
 
-En esta ejecución las dos últimas correcciones se aplicaron a mano con el mismo
-comando que hoy está en `cluster.sh`; **esa versión del script no se volvió a
-ejecutar completa**.
+En la primera sesión las dos últimas correcciones se aplicaron a mano. En la
+segunda se quitó el permiso antes de empezar y se ejecutó `cluster.sh crear` con
+la versión final del script: creó el router, el NAT y el clúster con la IP
+autorizada, concedió el permiso, dejó 3 nodos `Ready` y los pods bajaron las
+imágenes sin errores (`mediciones/evidencias/cluster-crear-2.txt`).
 
 ### 5.5 Resultados en GKE
 
@@ -503,17 +507,11 @@ Lo que dicen las cifras, y lo que no:
    en local (0.59)**, pero los dos números no son comparables sin reservas: las
    máquinas son distintas y el número de réplicas también.
 
-**Observación: hilos o réplicas.** Con estos datos, agregar réplicas en nodos
-distintos escaló mejor (eficiencia 0.80 sin que el motor se volviera más lento)
-que apilar trabajo en una sola máquina, donde cada imagen tardó 33 % más con 4
-trabajadores, y que subir hilos dentro de un proceso, cuya cadena llega a
-$E(8)=0.27$ en la otra máquina (ver [02-motor.md](./02-motor.md) §5). Por eso
-conviene agregar réplicas mientras haya nodos libres y reservar más hilos por
-réplica para cuando importe la latencia de una sola imagen o el lote no llene
-las réplicas. **Esto último no se midió en GKE**: en ninguna corrida se varió
-`OMP_NUM_THREADS`.
+**Observación: hilos o réplicas.** Esta sesión solo varió réplicas. La
+comparación con los hilos por réplica se hizo en una segunda sesión y está en
+§5.6.
 
-**Gasto del crédito.** Según el tablero de facturación de GCP, el proyecto
+**Gasto del crédito.** Después de la primera sesión, según el tablero de facturación de GCP, el proyecto
 `filter-cloud` (número 284132076646) acumuló un costo por uso de **USD 0.25**,
 consultado el 5 de diciembre de 2026, el mismo día de la medición:
 
@@ -536,6 +534,9 @@ presupuesto de USD 50 por estudiante (el equipo dispone de entre 150 y 200), el
 gasto fue de apenas **0.5 %** de un solo cupo ($0.25/50$). La cifra es del
 tablero y no distingue si se aplicó algún crédito.
 
+La segunda sesión (§5.6) sumó otro uso del clúster que **todavía no aparece** en
+el tablero: su gasto se agrega aquí cuando se actualice, sin estimarlo.
+
 **Apagado.** La orden fue `bash deploy/nube/cluster.sh eliminar`, que ejecutó
 (registro completo en `mediciones/evidencias/eliminacion-cluster.txt`, inicio
 2026-12-05T08:13:18Z):
@@ -550,3 +551,74 @@ gcloud compute routers delete filtros-router --region us-central1 --project filt
 Y la verificación posterior mostró vacíos los clústeres GKE, las VMs
 (`Listed 0 items`), los discos persistentes, las reglas de balanceo, las IPs
 reservadas y los routers.
+
+### 5.6 Hilos frente a réplicas
+
+Segunda sesión, con un clúster nuevo creado con `cluster.sh crear` y las mismas
+imágenes (`4cc93348418a`). `medir.sh` ahora acepta `HILOS`: fija a la vez
+`OMP_NUM_THREADS`, la CPU del trabajador (pide $h$ y limita a $1.25\,h$) y la
+etiqueta `entorno` de la fila (`gke` con 2 hilos, `gke-hN` con otro valor), y
+comprueba que cada réplica esté en un nodo distinto. Las filas están en
+`mediciones/servicio-hilos.csv` y los registros, con el sufijo `-Nh-`, en
+`mediciones/evidencias/`. Misma carga que antes (64 imágenes de
+$1024\times1024$, `CONCURRENCIA=8`) y mediana de 5 corridas.
+
+Los nodos son de 4 vCPU (unos 3.9 asignables), así que no caben 3 réplicas de 3
+hilos junto al despachador; esa combinación no se mide y `medir.sh` la rechaza.
+Tampoco se midió con 4 hilos, que no cabe junto al despachador.
+
+| Réplicas × hilos | Hilos totales | Corridas (s) | Mediana | Imágenes/s | Motor por imagen |
+|---|---:|---|---:|---:|---:|
+| 1 × 1 | 1 | 3.690 – 4.455 | 3.736 s | 17.13 | 57.7 ms |
+| 1 × 2 (control) | 2 | 2.805 – 2.990 | 2.897 s | 22.09 | 44.6 ms |
+| 1 × 3 | 3 | 3.680 – 3.770 | 3.723 s | 17.19 | 57.5 ms |
+| 3 × 1 | 3 | 1.634 – 2.107 | 1.768 s | 36.20 | 62.9 ms |
+| 3 × 2 | 6 | 1.222 – 1.418 | 1.385 s | 46.21 | 47.8 ms |
+
+Con $t_{R,h}$ la mediana del lote, el speedup al pasar de 1 a 3 réplicas es
+$S=t_{1,h}/t_{3,h}$ y su eficiencia $E=S/3$:
+
+$$h=1:\ \frac{3.736}{1.768}=2.11,\ E=0.70\qquad
+h=2:\ \frac{2.897}{1.385}=2.09,\ E=0.70$$
+
+```mermaid
+xychart-beta
+    title "Mediana del lote por configuración (s, menor es mejor)"
+    x-axis ["1x1", "1x2", "1x3", "3x1", "3x2"]
+    y-axis "segundos" 0 --> 4
+    bar [3.736, 2.897, 3.723, 1.768, 1.385]
+```
+
+Lo que dicen las cifras:
+
+1. **A igual cantidad de hilos, las réplicas ganan.** Con 3 hilos en total, 3
+   réplicas de 1 hilo tardan 1.768 s y una réplica de 3 hilos, 3.723 s:
+   **2.1 veces más rápido con réplicas**.
+2. **Dentro de una réplica, el segundo hilo ayuda y el tercero no.** Pasar de 1 a
+   2 hilos mejora el lote $3.736/2.897=1.29\times$ (eficiencia 0.64) y baja el
+   motor de 57.7 a 44.6 ms por imagen. Con 3 hilos el lote vuelve a 3.723 s y el
+   motor a 57.5 ms, igual que con 1. Los registros confirman `hilos del motor: 3`,
+   así que no es un error de configuración. **No se averiguó por qué** el tercer
+   hilo no aporta; una hipótesis es que los 4 vCPU son 2 núcleos físicos con SMT,
+   pero no se probó.
+3. **La eficiencia de las réplicas es la misma con 1 y con 2 hilos** (0.70). Un
+   0.30 de pérdida por réplica es compatible con el despachador, el reparto
+   aleatorio de `kube-proxy` por conexión y la cola final del lote, sin que se
+   haya medido cuál pesa más.
+4. **El tiempo del motor por imagen sube con 1 hilo y 3 réplicas** (57.7 a
+   62.9 ms) y no con 2 hilos (44.6 a 47.8 ms). No se investigó la causa.
+
+**Variación entre sesiones.** El control de 1 réplica con 2 hilos dio 3.157 s en
+la primera sesión y 2.897 s en la segunda (8 % menos), y 3 réplicas con 2 hilos
+dieron 1.311 s y 1.385 s (5 % más). Las comparaciones de esta sección son de una
+sola sesión y por eso son las que se pueden comparar entre sí; las cifras de
+§5.5 y §5.6 no se mezclan. Dentro de una configuración también hay dispersión:
+$3\times2$ va de 1.222 a 1.418 s (≈ 15 %).
+
+**Observación.** En estas mediciones conviene **agregar réplicas** mientras haya
+nodos libres: a igual cantidad de hilos fueron 2.1 veces más rápidas. Dentro de
+una réplica, **2 hilos fueron el punto útil** (el segundo hilo bajó la latencia
+por imagen de 57.7 a 44.6 ms) y un tercero no aportó nada, así que conviene
+reservar más hilos solo si lo que importa es la latencia de una imagen, y no
+pasar de 2 en estos nodos. Con 5 corridas, nodos de 4 vCPU y sin probar 4 hilos
+o más, es un resultado de esta máquina y no una regla general.

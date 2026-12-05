@@ -110,12 +110,32 @@ una sola IP). Lo que cambió en el rendimiento:
   Compatible con el despachador, el reparto aleatorio de `kube-proxy` y la cola
   final del lote, sin que se haya medido cuál pesa más.
 
-**Hilos o réplicas.** Agregar réplicas en nodos distintos escaló mejor que
-apilar trabajo en una sola máquina y que subir hilos dentro de un proceso (la
-cadena llega a $E(8)=0.27$ en la otra máquina, ver [02-motor.md](./02-motor.md)
-§5). Conviene agregar réplicas mientras haya nodos libres, y dar más hilos a una
-réplica cuando importe la latencia de una sola imagen o el lote no llene las
-réplicas. Esto último no se midió en GKE: no se varió `OMP_NUM_THREADS`.
+### 3.2 Hilos frente a réplicas
+
+Una segunda sesión en GKE varió los hilos por réplica (`OMP_NUM_THREADS` de 1 a
+3), con el mismo lote y la mediana de 5 corridas ([03-despliegue.md](./03-despliegue.md)
+§5.6). Cada réplica en su propio nodo de 4 vCPU:
+
+| Réplicas × hilos | Hilos totales | Mediana | Imágenes/s | Motor por imagen |
+|---|---:|---:|---:|---:|
+| 1 × 1 | 1 | 3.736 s | 17.13 | 57.7 ms |
+| 1 × 2 | 2 | 2.897 s | 22.09 | 44.6 ms |
+| 1 × 3 | 3 | 3.723 s | 17.19 | 57.5 ms |
+| 3 × 1 | 3 | 1.768 s | 36.20 | 62.9 ms |
+| 3 × 2 | 6 | 1.385 s | 46.21 | 47.8 ms |
+
+- **A igual cantidad de hilos, las réplicas ganan:** con 3 hilos en total, 3
+  réplicas de 1 hilo son 2.1 veces más rápidas que una réplica de 3 hilos.
+- **Dentro de una réplica, el segundo hilo ayuda y el tercero no:** 1 a 2 hilos
+  mejora el lote 1.29 veces; con 3 hilos vuelve al tiempo de 1. No se averiguó
+  la causa (los 4 vCPU son 2 núcleos físicos, pero esa hipótesis no se probó).
+- **Escalar réplicas rinde igual con 1 y 2 hilos:** speedup 2.11 y 2.09 con 3
+  réplicas (eficiencia 0.70 en ambos casos).
+
+**Conclusión.** Conviene agregar réplicas mientras haya nodos libres, y reservar
+más hilos por réplica solo si importa la latencia de una imagen, sin pasar de 2
+en estos nodos. Es un resultado de esta máquina, con 5 corridas y sin probar 4
+hilos o más (no caben junto al despachador); no se generaliza.
 
 **Decisión de diseño que se confirmó:** fijar `OMP_NUM_THREADS=2` y
 `MAX_EN_VUELO=1` por réplica. Con 4 réplicas, el servicio usa 8 de los 12
@@ -130,20 +150,19 @@ disco.
 
 ## 4. Limitaciones y trabajo pendiente
 
-- **Gasto en GKE: USD 0.25** según el tablero de facturación (Compute Engine
-  0.16, Kubernetes Engine 0.05, Networking 0.03), consultado el mismo día. El
-  tablero actualiza con horas de retraso, así que la cifra podría ajustarse
-  después. El clúster se eliminó (evidencia en
-  `mediciones/evidencias/eliminacion-cluster.txt`).
-- **`cluster.sh` completo no se ejecutó con las correcciones finales.** El permiso
-  de Artifact Registry y las redes autorizadas se aplicaron a mano en la
-  ejecución real y luego se incorporaron al script.
+- **Gasto en GKE.** La primera sesión costó USD 0.25 según el tablero de
+  facturación (Compute Engine 0.16, Kubernetes Engine 0.05, Networking 0.03),
+  consultado el mismo día. **El gasto de la segunda sesión todavía no aparece** en
+  el tablero y está pendiente. El tablero actualiza con horas de retraso, así que
+  las cifras podrían ajustarse. El clúster se eliminó tras cada sesión (evidencia
+  en `mediciones/evidencias/eliminacion-cluster.txt` y `eliminacion-cluster-2.txt`).
 - **Las mediciones de GKE y las locales salen de entornos distintos** (nodos
   `e2-standard-4` contra un Ryzen 5 5500U), y el número de réplicas también
   difiere (3 contra 4); solo se comparan las tendencias.
-- **No se varió `OMP_NUM_THREADS` en GKE**, así que la recomendación sobre hilos
-  frente a réplicas se apoya en la medición del motor y no en una medición del
-  servicio.
+- **No se probó con 4 hilos o más por réplica** (no caben junto al despachador en
+  nodos de 4 vCPU), y no se averiguó por qué el tercer hilo no mejora el lote.
+- **Variación entre sesiones de ≈ 5–8 %** en la misma configuración (1 réplica y
+  2 hilos: 3.157 s y 2.897 s), así que solo se comparan cifras de una misma sesión.
 - **GitHub Actions y SonarQube (secciones 8 y 9).** No hay flujo de
   integración continua ni análisis estático.
 - **Dos máquinas distintas.** Las mediciones del motor (Ryzen 5 4600G, WSL2) y
@@ -166,4 +185,7 @@ de Compose y alcanza 57 imágenes/s con 4 trabajadores frente a 24 con uno. En
 GKE, los mismos componentes con 3 réplicas detrás de un `Service` dan 48.8
 imágenes/s frente a 20.3 con una réplica (speedup 2.41), sin reescribir la
 aplicación: la separación entre cómputo, transporte y almacenamiento se
-trasladó tal cual, con un gasto de USD 0.25 en el tablero de facturación.
+trasladó tal cual. Con la misma cantidad de hilos, repartirlos en réplicas fue
+2.1 veces más rápido que concentrarlos en una (§3.2). La primera sesión de GKE
+costó USD 0.25 según el tablero de facturación; el gasto de la segunda está
+pendiente.
