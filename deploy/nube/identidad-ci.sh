@@ -82,9 +82,17 @@ crear)
             --attribute-mapping="google.subject=assertion.sub,attribute.repository=assertion.repository,attribute.ref=assertion.ref" \
             --attribute-condition="assertion.repository=='${REPO_GITHUB}' && assertion.ref=='${RAMA}'"
 
-    gcloud iam service-accounts add-iam-policy-binding "$CORREO" --project "$PROYECTO" \
-        --role=roles/iam.workloadIdentityUser \
-        --member="principalSet://iam.googleapis.com/projects/${NUMERO}/locations/global/workloadIdentityPools/${POOL}/attribute.repository/${REPO_GITHUB}"
+    # Una cuenta recién creada tarda unos segundos en ser visible para IAM: sin reintentos,
+    # este paso falla con PERMISSION_DENIED aunque el usuario sea propietario.
+    for intento in 1 2 3 4 5 6; do
+        gcloud iam service-accounts add-iam-policy-binding "$CORREO" --project "$PROYECTO" \
+            --role=roles/iam.workloadIdentityUser \
+            --member="principalSet://iam.googleapis.com/projects/${NUMERO}/locations/global/workloadIdentityPools/${POOL}/attribute.repository/${REPO_GITHUB}" \
+            && break
+        [ "$intento" -lt 6 ] || { echo "no se pudo enlazar tras $intento intentos" >&2; exit 1; }
+        echo "reintento $intento/6 en 20 s (propagación de IAM)..." >&2
+        sleep 20
+    done
     set +x
     variables
     echo
