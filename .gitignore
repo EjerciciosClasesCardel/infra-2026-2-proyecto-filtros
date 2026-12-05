@@ -1,4 +1,5 @@
-# binarios del motor
+# binarios y compilación
+build/
 motor/motor
 motor/comparar
 motor/generar

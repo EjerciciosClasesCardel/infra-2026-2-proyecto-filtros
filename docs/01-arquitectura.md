@@ -25,13 +25,22 @@ cálculo no obligue a coordinar el acceso a disco.
   en `stderr` y sale con código distinto de `0`; la capa Python lo traduce en un error de la petición.
 - `motor --salud` imprime `motor ok hilos=<N>` y sale con código `0`; se usa como comprobación de vida.
 - No guarda estado entre peticiones ni declara volúmenes. Cualquier réplica puede atender cualquier imagen.
-- Este commit fija la estructura (`motor_cli.py`, `servidor.py`) y la ruta `GET /salud`; el contrato de
-  `POST /procesar` se define en el punto 5.2.
+- `servidor.py` atiende HTTP y `motor_cli.py` lanza el binario. El contrato está en la sección 6.
+- Cada réplica tiene un presupuesto fijo de CPU:
+  - ejecuta a lo sumo `MAX_EN_VUELO` procesos del motor a la vez, con un semáforo;
+  - cada proceso usa `OMP_NUM_THREADS` hilos;
+  - la imagen fija `OMP_NUM_THREADS=2` y `MAX_EN_VUELO=1` (ver la sección 5).
 
 ### 2.2 Despachador
 
-Es el único que conoce el lote. Su lógica (concurrencia configurable, recogida de
-salidas y reporte de throughput) se implementa en el punto 5.3; aquí solo se fija su rol.
+Es el único que conoce el lote. Hace lo siguiente:
+
+- lee las imágenes de `entrada/`;
+- las reparte con `CONCURRENCIA` peticiones en vuelo;
+- escribe las salidas en `salida/`;
+- anexa el throughput a `mediciones/servicio.csv`.
+
+El detalle está en la sección 7.
 
 ### 2.3 Almacenamiento
 
@@ -95,8 +104,14 @@ máximo está acotado por
 
 $$X \le \frac{\min(c,\; R\,m)}{\bar t}$$
 
-Como el motor ya paraleliza con OpenMP, con $h$ hilos por réplica y $P$ núcleos disponibles conviene mantener $R \cdot h \le P$
-para no sobresuscribir la CPU. Estas cotas se contrastarán con las mediciones en `mediciones/`.
+Como el motor ya paraleliza con OpenMP, cada réplica ocupa $h \cdot m$ hilos, con $h$ = `OMP_NUM_THREADS` y $m$ = `MAX_EN_VUELO`.
+Con $P$ núcleos disponibles, conviene mantener
+
+$$R \cdot h \cdot m \le P$$
+
+para no sobresuscribir la CPU. El trabajador hace cumplir $m$ con un semáforo: la petición número $m+1$ espera un cupo hasta
+`ESPERA_COLA_S` segundos, y si no lo consigue recibe `503` con `Retry-After`. Con los valores de la imagen ($h=2$, $m=1$), cuatro
+réplicas en la máquina de medición (12 hilos) usan 8. Estas cotas se contrastarán con las mediciones del servicio.
 
 ## 6. Contrato HTTP del trabajador
 
@@ -141,7 +156,7 @@ los mensajes de error son texto plano UTF-8.
 | `413` | Imagen mayor que `MAX_IMAGEN_BYTES` (por defecto 64 MiB); se decide por la cabecera, sin leer el cuerpo |
 | `415` | `Content-Type` distinto de `application/octet-stream` |
 | `500` | Fallo interno del motor (señal, código inesperado, sin salida) |
-| `503` | Motor ausente o no ejecutable |
+| `503` | Motor ausente o no ejecutable, o réplica ocupada: los `MAX_EN_VUELO` cupos siguieron ocupados durante `ESPERA_COLA_S` segundos (con `Retry-After: 1`) |
 | `504` | El motor superó `MOTOR_TIMEOUT_S` (por defecto 60 s) |
 
 El motor señala la entrada inválida con el código de salida `1` y un mensaje en `stderr`; el trabajador lo traduce en `400`
@@ -158,7 +173,11 @@ flowchart TD
     D -- "0 o mal formado" --> E400b["400"]
     D -- "excede el máximo" --> E413["413"]
     D -- "válido" --> F["leer exactamente N bytes"]
-    F --> G{"cuerpo completo<br/>y número mágico P5/P6"}
+    F --> FC{"cuerpo completo"}
+    FC -- "no" --> E400e["400"]
+    FC -- "sí" --> Q{"cupo libre antes de<br/>ESPERA_COLA_S"}
+    Q -- "no" --> E503b["503 + Retry-After"]
+    Q -- "sí" --> G{"número mágico P5/P6"}
     G -- "no" --> E400c["400"]
     G -- "sí" --> H["ejecutar motor con la cadena de filtros"]
     H --> I{"resultado"}
@@ -298,7 +317,7 @@ Una fila por lote completado sin fallos. El archivo se crea con cabecera si no e
 
 | Columna | Significado |
 |---|---|
-| `entorno` | Etiqueta del entorno de ejecución (`ENTORNO`: `local`, `compose`, `gke`…) |
+| `entorno` | Etiqueta del entorno de ejecución (`ENTORNO`: `local` para Compose, `gke` para el clúster) |
 | `trabajadores` | Número de réplicas declarado (`TRABAJADORES`) |
 | `concurrencia` | $c$, valor de `CONCURRENCIA` |
 | `imagenes` | Imágenes procesadas con éxito, $N$ |
