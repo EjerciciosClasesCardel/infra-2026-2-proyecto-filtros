@@ -172,7 +172,8 @@ está en [`docs/03-despliegue.md`](docs/03-despliegue.md) §4.
 [`sonar-project.properties`](sonar-project.properties) configura el análisis; `bash calidad/analizar.sh`
 levanta SonarQube Community en un contenedor local (solo `127.0.0.1`), ejecuta el escáner oficial,
 exporta la evidencia a [`calidad/evidencia/`](calidad/evidencia) y lo apaga. El flujo
-[`calidad.yml`](.github/workflows/calidad.yml) hace lo mismo en GitHub con el secreto `SONAR_TOKEN`.
+[`calidad.yml`](.github/workflows/calidad.yml) hace lo mismo dentro del ejecutor de GitHub, sin secretos
+ni cuentas externas, y deja la evidencia como artefacto.
 Pasó de 6 a 1 hallazgo corrigiendo dos reglas de los manifiestos de Kubernetes; la edición
 Community no analiza el motor en C++. Detalle, antes y después en
 [`docs/03-despliegue.md`](docs/03-despliegue.md) §7.
