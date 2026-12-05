@@ -1,0 +1,326 @@
+# Integración y despliegue continuos (punto 8). Documentación: docs/03-despliegue.md §6.
+#
+#   pull_request -> probar + construir las imágenes (sin publicar, sin credenciales de GCP)
+#   push a main  -> probar -> publicar en Artifact Registry -> desplegar en GKE
+#   manual       -> igual que push, y por defecto FALLA si el clúster no existe
+#
+# Sin secretos: la autenticación con Google Cloud usa Workload Identity Federation
+# (credenciales de vida corta que GitHub emite por ejecución). Lo único que hay que
+# configurar en GitHub son *variables* (no secretos); ver docs/03-despliegue.md §6.3.
+#
+# El clúster de GKE se enciende solo para medir (cuesta crédito mientras existe). Si no
+# existe, `desplegar` lo dice con un aviso y un resumen explícito, y no marca como
+# desplegado lo que no lo fue. Las imágenes sí se publican siempre: no cuestan nada
+# apreciable y quedan listas para el próximo despliegue.
+name: ci-cd
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      exigir_cluster:
+        description: "Fallar si el clúster no existe (en vez de omitir el despliegue)"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+# Un solo despliegue a la vez; las ejecuciones de PR sí se cancelan al llegar un push nuevo.
+concurrency:
+  group: ci-cd-${{ github.event_name == 'pull_request' && github.ref || 'despliegue' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash   # bash -eo pipefail: un fallo dentro de una tubería (| tee) falla el paso
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # A. Compilar y probar. Corre en todos los eventos y no usa credenciales de GCP.
+  # ---------------------------------------------------------------------------
+  probar:
+    name: Compilar y probar
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      # -Wall -Wextra como pide la rúbrica, y -Werror para que un aviso falle el flujo
+      # (los Dockerfiles ya compilan con -Werror).
+      - name: Compilar el motor (-Wall -Wextra -Werror)
+        run: |
+          g++ --version | head -1
+          make -C motor all CXXFLAGS="-std=c++17 -O2 -Wall -Wextra -Werror -fopenmp" 2>&1 | tee compilacion.txt
+
+      # `make test` ejecuta motor/tests/pruebas.sh: cada filtro contra su salida
+      # calculada aparte y la versión paralela (1, 2, 4 y 8 hilos) contra la secuencial,
+      # siempre con `comparar`, que decide byte a byte y no admite tolerancia.
+      - name: Pruebas de corrección del motor (paralelo = secuencial, byte a byte)
+        run: |
+          make -C motor test 2>&1 | tee pruebas-motor.txt
+          # Que "0 fallos" no sea por haber corrido cero pruebas.
+          grep -q "todas las pruebas pasaron" pruebas-motor.txt
+          test "$(grep -c '^  ok ' pruebas-motor.txt)" -ge 40
+
+      - name: Pruebas del trabajador y del despachador
+        run: |
+          python3 trabajador/pruebas_concurrencia.py 2>&1 | tee pruebas-concurrencia.txt
+          python3 despachador/pruebas_despachador.py 2>&1 | tee pruebas-despachador.txt
+          # El contrato HTTP se prueba contra el servidor real y el binario real del motor.
+          MOTOR_BIN="$PWD/motor/motor" PUERTO=8000 python3 trabajador/servidor.py > servidor.log 2>&1 &
+          servidor=$!
+          trap 'kill "$servidor" 2>/dev/null || true' EXIT
+          for _ in $(seq 1 40); do
+            (exec 3<>/dev/tcp/127.0.0.1/8000) 2>/dev/null && break
+            sleep 0.25
+          done
+          python3 trabajador/pruebas_contrato.py http://127.0.0.1:8000 2>&1 | tee pruebas-contrato.txt
+
+      - name: Revisar los scripts de despliegue
+        run: |
+          for f in deploy/nube/*.sh; do bash -n "$f"; done
+          # El manifiesto del trabajador debe quedar sin variables sin sustituir.
+          REGISTRO=ejemplo ETIQUETA=prueba envsubst '${REGISTRO} ${ETIQUETA}' \
+            < deploy/nube/02-trabajador-deployment.yaml | ( ! grep -q '\${' )
+
+      - name: Resumen
+        if: always()
+        run: |
+          {
+            echo "### Compilar y probar"
+            echo
+            echo "- Commit: \`${{ github.sha }}\`"
+            echo "- Compilación: \`-std=c++17 -O2 -Wall -Wextra -Werror -fopenmp\`"
+            if [ -f pruebas-motor.txt ]; then
+              echo "- Pruebas del motor: $(grep -c '^  ok ' pruebas-motor.txt || true) comprobaciones correctas, $(grep -c '^  FALLA' pruebas-motor.txt || true) fallidas (\`$(tail -1 pruebas-motor.txt)\`)"
+            else
+              echo "- Pruebas del motor: no llegaron a ejecutarse"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: evidencia-pruebas
+          path: |
+            compilacion.txt
+            pruebas-*.txt
+            servidor.log
+          if-no-files-found: warn
+          retention-days: 30
+
+  # ---------------------------------------------------------------------------
+  # En los pull requests solo se comprueba que las imágenes se construyen.
+  # ---------------------------------------------------------------------------
+  construir-imagenes:
+    name: Construir las imágenes (sin publicar)
+    if: github.event_name == 'pull_request'
+    needs: probar
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Construir trabajador y despachador
+        run: |
+          docker build -f trabajador/Dockerfile -t trabajador:ci .
+          docker build -f despachador/Dockerfile -t despachador:ci .
+
+  # ---------------------------------------------------------------------------
+  # B (1/2). Publicar las imágenes con la etiqueta inmutable ${{ github.sha }}.
+  # ---------------------------------------------------------------------------
+  publicar:
+    name: Publicar en Artifact Registry
+    if: github.event_name != 'pull_request'
+    needs: probar
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write          # necesario para que GitHub emita el token OIDC de Workload Identity
+    env:
+      GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
+      WIF_PROVIDER: ${{ vars.WIF_PROVIDER }}
+      WIF_SERVICE_ACCOUNT: ${{ vars.WIF_SERVICE_ACCOUNT }}
+      REGION: ${{ vars.GCP_REGION || 'us-central1' }}
+      ETIQUETA: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Comprobar la configuración de GitHub
+        run: |
+          faltan=""
+          for v in GCP_PROJECT_ID WIF_PROVIDER WIF_SERVICE_ACCOUNT; do
+            [ -n "${!v}" ] || faltan="$faltan $v"
+          done
+          if [ -n "$faltan" ]; then
+            echo "::error title=Faltan variables::Defina en Settings > Secrets and variables > Actions > Variables:$faltan (ver docs/03-despliegue.md §6.3)"
+            exit 1
+          fi
+
+      - uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed # v2.1.13
+        with:
+          workload_identity_provider: ${{ vars.WIF_PROVIDER }}
+          service_account: ${{ vars.WIF_SERVICE_ACCOUNT }}
+
+      - uses: google-github-actions/setup-gcloud@e427ad8a34f8676edf47cf7d7925499adf3eb74f # v2.2.1
+
+      - name: Construir y publicar (etiqueta = ${{ github.sha }})
+        env:
+          REPO_AR: ${{ vars.AR_REPOSITORIO || 'filtros' }}
+        run: |
+          registro="${REGION}-docker.pkg.dev/${GCP_PROJECT_ID}/${REPO_AR}"
+          gcloud auth configure-docker "${REGION}-docker.pkg.dev" --quiet
+          {
+            echo "### Imágenes publicadas"
+            echo
+            echo "| Imagen | Etiqueta (SHA del commit) | Digest |"
+            echo "|---|---|---|"
+          } >> "$GITHUB_STEP_SUMMARY"
+          for componente in trabajador despachador; do
+            imagen="${registro}/${componente}:${ETIQUETA}"
+            # El repositorio tiene etiquetas inmutables: reejecutar el flujo sobre el mismo
+            # commit no puede reescribir la imagen, así que se reutiliza la que ya existe.
+            if gcloud artifacts docker images describe "$imagen" >/dev/null 2>&1; then
+              echo "== $imagen ya existe (inmutable): no se reconstruye =="
+            else
+              docker build --platform linux/amd64 -f "${componente}/Dockerfile" -t "$imagen" .
+              docker push "$imagen"
+            fi
+            digest=$(gcloud artifacts docker images describe "$imagen" --format='value(image_summary.digest)' || true)
+            echo "| $componente | \`${ETIQUETA}\` | \`${digest:-?}\` |" >> "$GITHUB_STEP_SUMMARY"
+          done
+
+  # ---------------------------------------------------------------------------
+  # B (2/2). Aplicar los manifiestos con la imagen del SHA y verificar el rollout.
+  # ---------------------------------------------------------------------------
+  desplegar:
+    name: Desplegar en GKE y verificar el rollout
+    if: github.event_name != 'pull_request'
+    needs: publicar
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
+      CLUSTER: ${{ vars.GKE_CLUSTER || 'filtros' }}
+      ZONA: ${{ vars.GKE_ZONA || 'us-central1-a' }}
+      REGISTRO: ${{ vars.GCP_REGION || 'us-central1' }}-docker.pkg.dev/${{ vars.GCP_PROJECT_ID }}/${{ vars.AR_REPOSITORIO || 'filtros' }}
+      ETIQUETA: ${{ github.sha }}
+      # En una ejecución manual se exige el clúster; en un push, un clúster apagado se omite.
+      EXIGIR_CLUSTER: ${{ github.event_name == 'workflow_dispatch' && inputs.exigir_cluster }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed # v2.1.13
+        with:
+          workload_identity_provider: ${{ vars.WIF_PROVIDER }}
+          service_account: ${{ vars.WIF_SERVICE_ACCOUNT }}
+
+      - uses: google-github-actions/setup-gcloud@e427ad8a34f8676edf47cf7d7925499adf3eb74f # v2.2.1
+        with:
+          install_components: gke-gcloud-auth-plugin
+
+      # Un clúster apagado no es un error del código: es el estado normal para no gastar
+      # crédito. Un error de permisos, en cambio, sí debe fallar (`list` falla si no puede
+      # listar), para no confundir "no tengo permiso" con "no existe".
+      - name: ¿Existe el clúster?
+        id: cluster
+        run: |
+          nombre=$(gcloud container clusters list --project "$GCP_PROJECT_ID" \
+                     --filter="name=$CLUSTER" --format='value(name)')
+          if [ -n "$nombre" ]; then
+            echo "existe=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "existe=false" >> "$GITHUB_OUTPUT"
+          {
+            echo "### Despliegue: NO SE DESPLEGÓ"
+            echo
+            echo "El clúster \`$CLUSTER\` no existe en el proyecto (apagado para no gastar crédito)."
+            echo "Las imágenes \`${ETIQUETA}\` sí quedaron publicadas. Para desplegar: \`bash deploy/nube/cluster.sh crear\` y volver a ejecutar este flujo."
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$EXIGIR_CLUSTER" = "true" ]; then
+            echo "::error title=Clúster inexistente::El clúster $CLUSTER no existe y esta ejecución exige desplegar."
+            exit 1
+          fi
+          echo "::warning title=Clúster apagado::No se desplegó: el clúster $CLUSTER no existe. Las imágenes sí se publicaron."
+
+      # El clúster tiene nodos privados y redes autorizadas que solo incluyen la IP de quien
+      # lo creó, así que un ejecutor de GitHub no llega a su IP pública. El punto de acceso
+      # DNS se autoriza con IAM (container.clusters.connect) y no depende de la IP de origen.
+      - uses: google-github-actions/get-gke-credentials@64bc7249bbcf78056bb92f14d3cedc2da193946c # v2.3.5
+        if: steps.cluster.outputs.existe == 'true'
+        with:
+          cluster_name: ${{ env.CLUSTER }}
+          location: ${{ env.ZONA }}
+          project_id: ${{ env.GCP_PROJECT_ID }}
+          use_dns_based_endpoint: true
+
+      # aplicar.sh aplica los manifiestos con la imagen ${REGISTRO}/trabajador:${ETIQUETA}
+      # (rechaza `latest`) y ejecuta `kubectl rollout status` con un límite de 300 s.
+      - name: Aplicar los manifiestos y esperar el rollout
+        if: steps.cluster.outputs.existe == 'true'
+        run: bash deploy/nube/aplicar.sh 2>&1 | tee evidencia-despliegue.txt
+
+      - name: Verificar lo desplegado
+        if: steps.cluster.outputs.existe == 'true'
+        run: |
+          {
+            echo
+            echo "== verificación =="
+            echo "commit  : ${{ github.sha }}"
+            esperada="${REGISTRO}/trabajador:${ETIQUETA}"
+            imagen=$(kubectl -n filtros get deployment trabajador \
+                       -o jsonpath='{.spec.template.spec.containers[0].image}')
+            echo "imagen  : $imagen"
+            [ "$imagen" = "$esperada" ] || { echo "la imagen desplegada no es la del commit"; exit 1; }
+            kubectl -n filtros rollout status deployment/trabajador --timeout=60s
+            deseadas=$(kubectl -n filtros get deployment trabajador -o jsonpath='{.spec.replicas}')
+            listas=$(kubectl -n filtros get deployment trabajador -o jsonpath='{.status.readyReplicas}')
+            echo "réplicas: ${listas:-0}/${deseadas} listas"
+            [ "${listas:-0}" = "$deseadas" ] || { echo "no están todas las réplicas listas"; exit 1; }
+            # El Job del despachador no se ejecuta (gastaría CPU del clúster); se comprueba
+            # que su manifiesto, con la imagen del commit, lo acepta el servidor. Si ya hay un
+            # Job (de una medición), se omite: su plantilla es inmutable y la prueba fallaría
+            # por un motivo ajeno al commit.
+            if kubectl -n filtros get job despachador >/dev/null 2>&1; then
+              echo "Job despachador existente: se omite la validación en seco de su manifiesto"
+            else
+              TRABAJADORES=1 envsubst '${REGISTRO} ${ETIQUETA} ${TRABAJADORES}' \
+                < deploy/nube/05-despachador-job.yaml | kubectl apply --dry-run=server -f -
+            fi
+          } 2>&1 | tee -a evidencia-despliegue.txt
+
+      - name: Resumen del despliegue
+        if: steps.cluster.outputs.existe == 'true' && always()
+        run: |
+          {
+            echo "### Despliegue en GKE"
+            echo
+            echo "- Commit / etiqueta de las imágenes: \`${{ github.sha }}\`"
+            echo '```'
+            tail -15 evidencia-despliegue.txt 2>/dev/null || echo "sin salida"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: steps.cluster.outputs.existe == 'true' && always()
+        with:
+          name: evidencia-despliegue
+          path: evidencia-despliegue.txt
+          if-no-files-found: warn
+          retention-days: 90

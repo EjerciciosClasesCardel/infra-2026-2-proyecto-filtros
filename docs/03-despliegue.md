@@ -10,6 +10,7 @@ sin medir lo dice.
 | Imágenes del trabajador y del despachador (`Dockerfile`) | Hecho y construido |
 | Presupuesto de CPU por réplica (`OMP_NUM_THREADS`, `MAX_EN_VUELO`) | Hecho y probado |
 | `deploy/local/docker-compose.yml` y medición con 1 y 4 trabajadores | Hecho y medido (§4) |
+| Flujo de GitHub Actions (`.github/workflows/ci-cd.yml`) | Escrito; los pasos de prueba se ejecutaron a mano en local. **Todavía no se ejecutó en GitHub**: falta la primera corrida y su evidencia (§6.6) |
 | Manifiestos y scripts de `deploy/nube/` | Desplegados y medidos en GKE con 1 y 3 réplicas y con 1, 2 y 3 hilos por réplica (§5.5 y §5.6); clúster eliminado tras cada sesión. Gasto: USD 0.25 la primera sesión; la segunda, pendiente (§5.5) |
 
 ## 1. Imágenes
@@ -622,3 +623,186 @@ por imagen de 57.7 a 44.6 ms) y un tercero no aportó nada, así que conviene
 reservar más hilos solo si lo que importa es la latencia de una imagen, y no
 pasar de 2 en estos nodos. Con 5 corridas, nodos de 4 vCPU y sin probar 4 hilos
 o más, es un resultado de esta máquina y no una regla general.
+
+## 6. Despliegue automatizado con GitHub Actions
+
+**Estado.** El flujo `.github/workflows/ci-cd.yml` y el script `deploy/nube/identidad-ci.sh`
+están escritos. Lo que se comprobó **en local**: la compilación con
+`-Wall -Wextra -Werror`, las 46 comprobaciones de `make test`, las pruebas del
+trabajador y del despachador (el contrato HTTP contra el servidor y el motor
+reales), la sintaxis de los scripts, que el manifiesto no deje variables sin
+sustituir y que el YAML del flujo se lea. **No se ejecutó en GitHub ni se
+probó contra Google Cloud**: la autenticación, la publicación, el acceso al
+clúster y el `rollout` desde un ejecutor de GitHub están sin verificar hasta la
+primera corrida (§6.6).
+
+### 6.1 Etapas del flujo
+
+```mermaid
+flowchart LR
+    PR["pull request"] --> P["probar<br/>compilar + pruebas"]
+    PUSH["push a main<br/>o ejecución manual"] --> P
+    P -->|"solo PR"| C["construir-imagenes<br/>sin publicar"]
+    P -->|"push / manual"| PUB["publicar<br/>Artifact Registry<br/>etiqueta = github.sha"]
+    PUB --> D["desplegar<br/>kubectl + rollout status"]
+    D --> E{"¿existe el<br/>clúster?"}
+    E -->|"sí"| OK["aplicar manifiestos,<br/>verificar imagen y réplicas"]
+    E -->|"no"| W["aviso y resumen:<br/>NO SE DESPLEGÓ"]
+```
+
+| Etapa (job) | Cuándo corre | Qué hace |
+|---|---|---|
+| `probar` | Todos los eventos | Compila el motor con `-std=c++17 -O2 -Wall -Wextra -Werror -fopenmp`; ejecuta `make test` (motor/tests/pruebas.sh); las pruebas de concurrencia y del despachador; el contrato HTTP contra el servidor y el binario reales; revisa los scripts y el manifiesto. Sin credenciales de GCP. |
+| `construir-imagenes` | Solo `pull_request` | Construye las dos imágenes sin publicarlas, para detectar un Dockerfile roto antes de fusionar. |
+| `publicar` | `push` a `main` y manual | Se autentica en Google Cloud, y construye y sube `trabajador` y `despachador` con la etiqueta `${{ github.sha }}`. |
+| `desplegar` | `push` a `main` y manual | Comprueba que exista el clúster, obtiene credenciales, ejecuta `deploy/nube/aplicar.sh` (`kubectl apply` con la imagen del SHA y `kubectl rollout status`) y verifica la imagen y las réplicas. |
+
+**Cómo se atienden los puntos A y B de la rúbrica**
+
+| Punto | Dónde está |
+|---|---|
+| **A.** Compilación con `-Wall -Wextra` | Paso «Compilar el motor»: el flujo falla ante cualquier aviso (`-Werror`). Los Dockerfiles compilan igual. |
+| **A.** Pruebas de corrección con igualdad byte a byte | Paso «Pruebas de corrección del motor»: `make test` compara cada filtro contra su salida calculada aparte y la versión paralela (1, 2, 4 y 8 hilos) contra la secuencial con `comparar`, que decide byte a byte sin tolerancia. El paso falla si no aparecen al menos 40 comprobaciones correctas, para que «0 fallos» no signifique «0 pruebas». |
+| **A.** Imágenes con `${{ github.sha }}` | Paso «Construir y publicar»: etiqueta `${{ github.sha }}`, nunca `latest`. El repositorio tiene etiquetas inmutables, y si el flujo se reejecuta sobre el mismo commit reutiliza la imagen existente en lugar de intentar reescribirla. |
+| **B.** Autenticación | `google-github-actions/auth` con Workload Identity Federation (§6.3), en `publicar` y en `desplegar`. |
+| **B.** Aplicación de manifiestos | `deploy/nube/aplicar.sh`, con `REGISTRO` y `ETIQUETA=${{ github.sha }}`; rechaza `latest`. |
+| **B.** `kubectl rollout status` | Dentro de `aplicar.sh` (límite de 300 s) y de nuevo en «Verificar lo desplegado», que además comprueba que la imagen del `Deployment` es la del commit y que están listas todas las réplicas. Si algo falla, el flujo falla. |
+
+Las acciones de terceros están fijadas por el SHA de su commit y no por una
+etiqueta que pueda moverse (`# v4.2.2` junto al SHA solo documenta la versión).
+
+### 6.2 Qué hace el flujo con el clúster apagado
+
+El clúster cuesta crédito mientras exista, así que normalmente está apagado.
+Desplegar sobre un clúster inexistente no es un error del código, y el flujo lo
+distingue:
+
+| Situación | `publicar` | `desplegar` |
+|---|---|---|
+| `push` a `main`, clúster encendido | Publica | Aplica, espera el `rollout` y verifica |
+| `push` a `main`, clúster apagado | Publica | **No despliega**: aviso `Clúster apagado`, resumen «NO SE DESPLEGÓ» y termina sin error |
+| Ejecución manual (por defecto) | Publica | Exige el clúster: **falla** si no existe |
+| Falta de permisos | — | Falla (no se confunde «sin permiso» con «no existe») |
+
+Las imágenes se publican siempre: ocupan unos MB y quedan listas para el
+próximo despliegue. Un `push` con el clúster apagado termina en verde, pero el
+resumen de la ejecución dice explícitamente que no se desplegó; **solo una
+ejecución con el clúster encendido es evidencia de despliegue** (§6.6).
+
+### 6.3 Autenticación y configuración de GitHub
+
+**Método elegido: Workload Identity Federation (WIF), sin llaves.** GitHub emite en
+cada ejecución un token OIDC de vida corta, que Google cambia por credenciales
+temporales de la cuenta de servicio `github-despliegue`. La alternativa era guardar
+una llave JSON de esa cuenta en un secreto de GitHub. Se descartó porque:
+
+- una llave es una credencial permanente: si se filtra (un registro, una
+  bifurcación, un secreto mal configurado), sirve hasta que alguien la revoque;
+- con WIF no hay nada que guardar ni rotar, y el acceso está atado en Google a este
+  repositorio y a la rama `main`: un token de otro repositorio, de una bifurcación o
+  de otra rama se rechaza antes de poder usar la cuenta;
+- el enunciado exige no guardar secretos en el repositorio, y con WIF ni siquiera
+  hace falta un secreto de GitHub.
+
+`deploy/nube/identidad-ci.sh crear` crea la identidad (idempotente; se
+elimina con `eliminar`) y no genera ninguna llave:
+
+| Recurso | Permiso | Alcance |
+|---|---|---|
+| Cuenta de servicio `github-despliegue` | `roles/artifactregistry.writer` | solo el repositorio `filtros` |
+| | `roles/container.developer` | proyecto: desplegar y conectar por el punto DNS |
+| Pool `github` y proveedor `github-oidc` | condición `assertion.repository == 'diego-11/infra-2026-2-proyecto-filtros' && assertion.ref == 'refs/heads/main'` | ese repositorio y esa rama |
+| Enlace `roles/iam.workloadIdentityUser` | solo el repositorio indicado | |
+
+**Qué configurar en GitHub.** Son **variables** (Settings → Secrets and
+variables → Actions → *Variables*), no secretos, porque ninguna es una
+credencial. El script las imprime al terminar:
+
+| Variable | Valor | Obligatoria |
+|---|---|---|
+| `GCP_PROJECT_ID` | ID del proyecto de GCP | Sí |
+| `WIF_PROVIDER` | `projects/<número>/locations/global/workloadIdentityPools/github/providers/github-oidc` | Sí |
+| `WIF_SERVICE_ACCOUNT` | `github-despliegue@<proyecto>.iam.gserviceaccount.com` | Sí |
+| `GCP_REGION`, `AR_REPOSITORIO`, `GKE_CLUSTER`, `GKE_ZONA` | por defecto `us-central1`, `filtros`, `filtros`, `us-central1-a` | No |
+
+**Secretos de GitHub: ninguno.** Si falta una variable obligatoria, el job
+`publicar` falla con un mensaje que dice cuál.
+
+**Qué queda estrictamente fuera del repositorio.** Llaves JSON de cuentas de
+servicio, archivos de configuración de `gcloud`, credenciales por defecto de
+aplicación, `.env`, tokens de SonarQube y cualquier valor sensible escrito a mano.
+El `.gitignore` bloquea los nombres habituales (`gha-creds-*.json`, `*-key.json`,
+`*service-account*.json`, `application_default_credentials.json`, `.env*`,
+`sonar-token*`), y se comprobó que ningún archivo versionado contiene claves
+privadas ni tokens. Lo que sí aparece en el repositorio (el ID del proyecto, el
+nombre del repositorio de imágenes, el nombre de la cuenta de servicio) no es un
+secreto: sin pasar por la condición de WIF, no permite obtener credenciales.
+
+### 6.4 Acceso al clúster desde un ejecutor de GitHub
+
+El clúster tiene nodos privados (la política de la organización prohíbe IP
+públicas) y su lista de redes autorizadas solo incluye la IP de quien lo crea. Un
+ejecutor de GitHub tiene otra IP en cada ejecución, así que no llegaría por el
+punto de acceso IP. El flujo usa el **punto de acceso DNS** del plano de control
+(`use_dns_based_endpoint: true` en `get-gke-credentials`), que se autoriza con el
+permiso IAM `container.clusters.connect` y no depende de la IP de origen.
+`cluster.sh crear` lo habilita con `--enable-dns-access` y muestra
+`dnsEndpointConfig` al terminar. `kubectl` local sigue usando el punto IP.
+
+**Esta es la parte de mayor riesgo y no está verificada.** La documentación de
+Google dice que el punto DNS se gobierna con IAM, pero no deja explícito cómo se
+comporta junto con las redes autorizadas ni qué controla `allowExternalTraffic`
+(en el clúster de las secciones anteriores, creado sin el indicador, valía
+`false`). Se confirma con la primera corrida con el clúster encendido: si falla
+la conexión, el plan de reserva es agregar temporalmente la IP del ejecutor a las
+redes autorizadas, que requiere un permiso más amplio (`container.clusterAdmin`).
+
+### 6.5 Procedimiento para probarlo sin quemar crédito
+
+Orden pensado para que lo gratuito se compruebe primero y el clúster esté
+encendido el menor tiempo posible:
+
+| # | Paso | Costo |
+|---|---|---|
+| 1 | `bash deploy/nube/identidad-ci.sh crear` y definir en GitHub las 3 variables de §6.3 | Ninguno |
+| 2 | Abrir el pull request: corren `probar` y `construir-imagenes` | Ninguno (sin GCP) |
+| 3 | Fusionar en `main` **con el clúster apagado**: corren `probar` y `publicar`, y `desplegar` avisa «NO SE DESPLEGÓ». Verifica la autenticación y la publicación con `${{ github.sha }}` | Ninguno |
+| 4 | `export REDES_AUTORIZADAS=<su IP>/32; bash deploy/nube/cluster.sh crear` y confirmar `allowExternalTraffic: true` | Empieza el gasto |
+| 5 | En GitHub: Actions → ci-cd → *Run workflow* en `main` (exige el clúster) | Unos minutos de clúster |
+| 6 | Guardar la evidencia (§6.6) | — |
+| 7 | `bash deploy/nube/cluster.sh eliminar` y `cluster.sh estado` | Termina el gasto |
+
+Si el paso 5 falla, **se elimina el clúster primero** y luego se investiga; no se
+itera con el clúster encendido. Referencia de costo medida en este proyecto: una
+sesión de unos 35 minutos con este clúster costó USD 0.25 según el tablero (§5.5).
+
+### 6.6 Evidencia de la corrida
+
+El flujo deja la evidencia de dos formas:
+
+- **Resumen de la ejecución** (pestaña *Summary* de la corrida): commit, imágenes
+  con su digest y la etiqueta `${{ github.sha }}`, y las últimas líneas del
+  `rollout`.
+- **Artefactos:** `evidencia-pruebas` (compilación y pruebas, 30 días) y
+  `evidencia-despliegue` (salida de `aplicar.sh` y verificación, 90 días).
+
+Como los artefactos caducan, la evidencia que cuenta se copia a este documento:
+URL de la corrida, identificador, SHA y la salida del `rollout`.
+
+| Dato | Valor |
+|---|---|
+| Corrida de `push` con el clúster apagado (publicación) | _Pendiente: aún no se ejecutó en GitHub_ |
+| Corrida con el clúster encendido (despliegue y `rollout status`) | _Pendiente_ |
+| SHA de las imágenes desplegadas | _Pendiente_ |
+| Gasto de la sesión, del tablero de facturación | _Pendiente_ |
+
+### 6.7 Lo que no se verificó
+
+- Ninguna ejecución real en GitHub Actions: los resultados de arriba son locales.
+- La autenticación con WIF y los permisos de `container.developer` (por ejemplo,
+  para crear el `Namespace` y el `PersistentVolumeClaim`).
+- El punto de acceso DNS desde un ejecutor externo (§6.4).
+- Que `gcloud artifacts docker images describe` entregue el digest con el campo
+  usado en el resumen; si no, el resumen muestra `?` y el resto sigue funcionando.
+- `--enable-dns-access` dentro de `cluster.sh`: el indicador existe en `gcloud`,
+  pero el script con él no se ejecutó.

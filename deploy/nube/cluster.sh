@@ -41,6 +41,12 @@ crear)
     # prohíbe VMs con IP pública. Sin IP pública, los nodos llegan a Artifact Registry
     # por Private Google Access y al resto de Internet por Cloud NAT. El plano de
     # control conserva su endpoint público, así que kubectl funciona desde el portátil.
+    #
+    # Punto de acceso DNS (--enable-dns-access): las redes autorizadas de arriba solo
+    # dejan pasar la IP de quien crea el clúster, y un ejecutor de GitHub Actions tiene
+    # otra IP distinta en cada ejecución. El punto DNS se autoriza con IAM
+    # (container.clusters.connect), no con la IP de origen; es lo que usa el flujo de
+    # despliegue (.github/workflows/ci-cd.yml). kubectl local sigue usando el punto IP.
     [ -n "${REDES_AUTORIZADAS:-}" ] || { echo "defina REDES_AUTORIZADAS=<su IP pública>/32 (sin ella kubectl no podrá conectar)" >&2; exit 2; }
     set -x
     gcloud compute networks subnets update "$RED" --region "$REGION" \
@@ -57,10 +63,14 @@ crear)
         --project "$PROYECTO" --zone "$ZONA" --network "$RED" \
         --enable-private-nodes --enable-ip-alias --master-ipv4-cidr 172.16.0.32/28 \
         --enable-master-authorized-networks --master-authorized-networks "$REDES_AUTORIZADAS" \
+        --enable-dns-access \
         --num-nodes "$NODOS" --machine-type "$TIPO_NODO" \
         --disk-type pd-balanced --disk-size 30 \
         --logging=SYSTEM --monitoring=SYSTEM
     gcloud container clusters get-credentials "$CLUSTER" --project "$PROYECTO" --zone "$ZONA"
+    # Evidencia: el punto DNS debe aparecer habilitado para el flujo de GitHub Actions.
+    gcloud container clusters describe "$CLUSTER" --project "$PROYECTO" --zone "$ZONA" \
+        --format="yaml(controlPlaneEndpointsConfig.dnsEndpointConfig)"
     # Sin este permiso los pods quedan en ErrImagePull (403 al pedir el token): en un
     # proyecto con la política de la organización, la cuenta de servicio de los nodos
     # no recibe acceso de lectura al repositorio por sí sola.
