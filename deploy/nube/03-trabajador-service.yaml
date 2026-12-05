@@ -1,0 +1,18 @@
+# Reparto entre réplicas: un Service ClusterIP (solo accesible dentro del clúster,
+# sin balanceador externo). kube-proxy elige una réplica lista por cada conexión
+# nueva, y el despachador abre una conexión por petición.
+apiVersion: v1
+kind: Service
+metadata:
+  name: trabajador
+  namespace: filtros
+  labels:
+    app: trabajador
+spec:
+  type: ClusterIP
+  selector:
+    app: trabajador
+  ports:
+    - name: http
+      port: 8000
+      targetPort: http

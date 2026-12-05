@@ -7,9 +7,9 @@ despachador que reparte el lote entre varios trabajadores.
 
 | Nombre completo | Código | Correo institucional |
 |---|---|---|
-|  |  |  |
-|  |  |  |
-|  |  |  |
+| Diego Andrés Bolaños | 2379918 |  |
+| Nicolás Chaparro | 2380530 |  |
+| Josué Jacinto Zambrano | 2380741 |  |
 
 El informe está en [`docs/`](docs/).
 
@@ -24,7 +24,7 @@ trabajador/       capa HTTP sobre el motor
 despachador/      reparto del lote
 mediciones/       las tablas que alimentan el informe
 deploy/local/     el servicio completo con Docker Compose
-deploy/nube/      los manifiestos del clúster (pendiente)
+deploy/nube/      los manifiestos y scripts del clúster (GKE)
 docs/             el informe, en cuatro archivos más el índice
 ```
 
@@ -163,3 +163,23 @@ $ docker compose -f deploy/local/docker-compose.yml up --build \
 Resultado medido (mediana de 5 corridas, 64 imágenes, 2 hilos por trabajador):
 **24.08 imágenes/s con 1 trabajador y 57.04 con 4** (speedup 2.37). El análisis
 está en [`docs/03-despliegue.md`](docs/03-despliegue.md) §4.
+
+## Desplegar en GKE
+
+Los manifiestos y los scripts están en `deploy/nube/` y el procedimiento
+completo, con los problemas que aparecieron, en
+[`docs/03-despliegue.md`](docs/03-despliegue.md) §5. El clúster solo se
+enciende para medir y `bash deploy/nube/cluster.sh eliminar` lo borra y verifica.
+
+Resultado medido (mediana de 5 corridas, el mismo lote de 64 imágenes), junto a
+la medición local:
+
+| Entorno | Réplicas | Mediana | Imágenes/s | Speedup |
+|---|---:|---:|---:|---:|
+| Local (Compose) | 1 | 2.658 s | 24.08 | 1.00 |
+| Local (Compose) | 4 | 1.122 s | 57.04 | 2.37 |
+| GKE | 1 | 3.157 s | 20.27 | 1.00 |
+| GKE | 3 | 1.311 s | 48.82 | 2.41 |
+
+Las máquinas son distintas, así que se comparan las tendencias y no las cifras
+absolutas. El gasto del despliegue en el tablero de facturación fue de USD 0.25.

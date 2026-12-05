@@ -1,15 +1,14 @@
 # Conclusiones
 
-Este archivo resume el estado del proyecto hasta la sección 5 del enunciado:
+Este archivo resume el estado del proyecto hasta la sección 7 del enunciado:
 
 - los filtros nuevos en C++;
 - la paralelización con OpenMP;
 - la instrumentación y la optimización de localidad;
-- la arquitectura del servicio, con su trabajador y su despachador.
+- la arquitectura del servicio, con su trabajador y su despachador;
+- el despliegue local con Docker Compose y el despliegue en GKE.
 
-El despliegue con Docker Compose, GKE, GitHub Actions y SonarQube todavía no
-está implementado. Las conclusiones sobre el servicio se completarán cuando
-existan esas mediciones.
+GitHub Actions y SonarQube todavía no están implementados.
 
 ## 1. Los filtros y su corrección
 
@@ -46,7 +45,7 @@ otro extremo: agregar hilos a una misma línea de caché serializa el trabajo y
 puede ser más lento que un solo hilo. En la cadena, el gaussiano domina el
 tiempo y arrastra el speedup del conjunto.
 
-## 3. El servicio: Compose y throughput
+## 3. El servicio: Compose y GKE
 
 El trabajador y el despachador se probaron con el binario real del motor:
 
@@ -81,6 +80,43 @@ Con 1 trabajador el tiempo del lote coincide con $64\times$ el tiempo del
 motor (error cercano al 2 %), así que el reparto por HTTP y el despachador no
 son el cuello de botella en ese caso. Esa conclusión no vale para 4.
 
+### 3.1 El mismo servicio en GKE
+
+Los mismos manifiestos se desplegaron en un clúster de GKE (3 nodos
+`e2-standard-4`, un pod de trabajador por nodo) y se midió el mismo lote con 1 y
+con 3 réplicas detrás de un `Service` `ClusterIP`. Mediana de 5 corridas, detalle
+en [03-despliegue.md](./03-despliegue.md) §5.5:
+
+| Entorno | Réplicas | Mediana | Imágenes/s | Speedup | Eficiencia | Motor por imagen |
+|---|---:|---:|---:|---:|---:|---:|
+| Local | 1 | 2.658 s | 24.08 | 1.00 | 1.00 | 43.0 ms |
+| Local | 4 | 1.122 s | 57.04 | 2.37 | 0.59 | 57.2 ms |
+| GKE | 1 | 3.157 s | 20.27 | 1.00 | 1.00 | 48.6 ms |
+| GKE | 3 | 1.311 s | 48.82 | 2.41 | 0.80 | 47.5 ms |
+
+El servicio pasó de Compose a Kubernetes **sin reescribir la aplicación**: lo
+único que cambió fue cómo se declara el despliegue y cómo el despachador conoce
+el número de réplicas (explícito, porque detrás de un `ClusterIP` el DNS devuelve
+una sola IP). Lo que cambió en el rendimiento:
+
+- **El motor no se degrada al agregar réplicas en nodos distintos** (48.6 a
+  47.5 ms por imagen), mientras que con 4 trabajadores en una sola máquina
+  subió de 43.0 a 57.2 ms. Por eso la eficiencia de 3 réplicas en GKE (0.80) es
+  mayor que la de 4 trabajadores en local (0.59), aunque las dos máquinas y los
+  números de réplicas son distintos y la comparación tiene esa reserva.
+- **Con 1 réplica GKE es 18.8 % más lento que la máquina local.** Es consistente
+  con que un vCPU de GCP es un hilo de hardware, pero esa causa no se aisló.
+- **Con 3 réplicas unos 0.30 s (23 %) del lote no son motor**, por diferencia.
+  Compatible con el despachador, el reparto aleatorio de `kube-proxy` y la cola
+  final del lote, sin que se haya medido cuál pesa más.
+
+**Hilos o réplicas.** Agregar réplicas en nodos distintos escaló mejor que
+apilar trabajo en una sola máquina y que subir hilos dentro de un proceso (la
+cadena llega a $E(8)=0.27$ en la otra máquina, ver [02-motor.md](./02-motor.md)
+§5). Conviene agregar réplicas mientras haya nodos libres, y dar más hilos a una
+réplica cuando importe la latencia de una sola imagen o el lote no llene las
+réplicas. Esto último no se midió en GKE: no se varió `OMP_NUM_THREADS`.
+
 **Decisión de diseño que se confirmó:** fijar `OMP_NUM_THREADS=2` y
 `MAX_EN_VUELO=1` por réplica. Con 4 réplicas, el servicio usa 8 de los 12
 hilos de la máquina y no hay sobresuscripción; sin ese límite, cada réplica
@@ -94,8 +130,20 @@ disco.
 
 ## 4. Limitaciones y trabajo pendiente
 
-- **GKE (sección 7).** `deploy/nube/` está vacío: no hay manifiestos ni
-  despliegue, y no hay medición con 1 y 3 réplicas.
+- **Gasto en GKE: USD 0.25** según el tablero de facturación (Compute Engine
+  0.16, Kubernetes Engine 0.05, Networking 0.03), consultado el mismo día. El
+  tablero actualiza con horas de retraso, así que la cifra podría ajustarse
+  después. El clúster se eliminó (evidencia en
+  `mediciones/evidencias/eliminacion-cluster.txt`).
+- **`cluster.sh` completo no se ejecutó con las correcciones finales.** El permiso
+  de Artifact Registry y las redes autorizadas se aplicaron a mano en la
+  ejecución real y luego se incorporaron al script.
+- **Las mediciones de GKE y las locales salen de entornos distintos** (nodos
+  `e2-standard-4` contra un Ryzen 5 5500U), y el número de réplicas también
+  difiere (3 contra 4); solo se comparan las tendencias.
+- **No se varió `OMP_NUM_THREADS` en GKE**, así que la recomendación sobre hilos
+  frente a réplicas se apoya en la medición del motor y no en una medición del
+  servicio.
 - **GitHub Actions y SonarQube (secciones 8 y 9).** No hay flujo de
   integración continua ni análisis estático.
 - **Dos máquinas distintas.** Las mediciones del motor (Ryzen 5 4600G, WSL2) y
@@ -114,7 +162,8 @@ disco.
 El motor cumple lo que pide el enunciado: filtros correctos, salida paralela
 idéntica byte a byte, mediciones con metodología común y una optimización de
 localidad medida antes y después. El servicio local levanta con una sola orden
-de Compose y alcanza 57 imágenes/s con 4 trabajadores frente a 24 con uno. El
-paso a Kubernetes con 3 réplicas queda pendiente y debe confirmar si la
-separación entre cómputo, transporte y almacenamiento se traslada sin
-reescribir la aplicación.
+de Compose y alcanza 57 imágenes/s con 4 trabajadores frente a 24 con uno. En
+GKE, los mismos componentes con 3 réplicas detrás de un `Service` dan 48.8
+imágenes/s frente a 20.3 con una réplica (speedup 2.41), sin reescribir la
+aplicación: la separación entre cómputo, transporte y almacenamiento se
+trasladó tal cual, con un gasto de USD 0.25 en el tablero de facturación.

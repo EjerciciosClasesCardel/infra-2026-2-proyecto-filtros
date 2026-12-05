@@ -1,0 +1,14 @@
+# Almacenamiento del lote: entrada/ y salida/ (y el CSV). Solo lo monta el
+# despachador. Sin storageClassName: se usa la clase por defecto del clúster
+# (en GKE, standard-rwo con discos pd-balanced; el tamaño mínimo práctico es 10 GiB,
+# y el lote ocupa unos 270 MiB).
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: lote
+  namespace: filtros
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 10Gi
