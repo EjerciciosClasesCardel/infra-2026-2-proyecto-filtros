@@ -10,7 +10,7 @@ sin medir lo dice.
 | Imágenes del trabajador y del despachador (`Dockerfile`) | Hecho y construido |
 | Presupuesto de CPU por réplica (`OMP_NUM_THREADS`, `MAX_EN_VUELO`) | Hecho y probado |
 | `deploy/local/docker-compose.yml` y medición con 1 y 4 trabajadores | Hecho y medido (§4) |
-| Flujo de GitHub Actions (`.github/workflows/ci-cd.yml`) | Escrito; los pasos de prueba se ejecutaron a mano en local. **Todavía no se ejecutó en GitHub**: falta la primera corrida y su evidencia (§6.6) |
+| Flujo de GitHub Actions (`.github/workflows/ci-cd.yml`) | Ejecutado en GitHub: pruebas, publicación de imágenes y rama «clúster apagado» verificadas (§6.6). Verificada también la corrida con el clúster encendido: acceso por DNS, permisos y `rollout status` (§6.6) |
 | Manifiestos y scripts de `deploy/nube/` | Desplegados y medidos en GKE con 1 y 3 réplicas y con 1, 2 y 3 hilos por réplica (§5.5 y §5.6); clúster eliminado tras cada sesión. Gasto: USD 0.25 la primera sesión; la segunda, pendiente (§5.5) |
 
 ## 1. Imágenes
@@ -631,10 +631,9 @@ están escritos. Lo que se comprobó **en local**: la compilación con
 `-Wall -Wextra -Werror`, las 46 comprobaciones de `make test`, las pruebas del
 trabajador y del despachador (el contrato HTTP contra el servidor y el motor
 reales), la sintaxis de los scripts, que el manifiesto no deje variables sin
-sustituir y que el YAML del flujo se lea. **No se ejecutó en GitHub ni se
-probó contra Google Cloud**: la autenticación, la publicación, el acceso al
-clúster y el `rollout` desde un ejecutor de GitHub están sin verificar hasta la
-primera corrida (§6.6).
+sustituir y que el YAML del flujo se lea. Después se ejecutó en GitHub, con el clúster apagado y
+encendido: la autenticación, la publicación, el acceso al clúster y el `rollout`
+quedaron verificados (§6.6).
 
 ### 6.1 Etapas del flujo
 
@@ -749,13 +748,15 @@ permiso IAM `container.clusters.connect` y no depende de la IP de origen.
 `cluster.sh crear` lo habilita con `--enable-dns-access` y muestra
 `dnsEndpointConfig` al terminar. `kubectl` local sigue usando el punto IP.
 
-**Esta es la parte de mayor riesgo y no está verificada.** La documentación de
-Google dice que el punto DNS se gobierna con IAM, pero no deja explícito cómo se
-comporta junto con las redes autorizadas ni qué controla `allowExternalTraffic`
-(en el clúster de las secciones anteriores, creado sin el indicador, valía
-`false`). Se confirma con la primera corrida con el clúster encendido: si falla
-la conexión, el plan de reserva es agregar temporalmente la IP del ejecutor a las
-redes autorizadas, que requiere un permiso más amplio (`container.clusterAdmin`).
+**Era la parte de mayor riesgo y quedó verificada.** La documentación de Google
+dice que el punto DNS se gobierna con IAM, pero no deja explícito cómo se comporta
+junto con las redes autorizadas ni qué controla `allowExternalTraffic` (en el
+clúster de las secciones anteriores, creado sin el indicador, valía `false`). Con
+`--enable-dns-access` el clúster nuevo quedó con `allowExternalTraffic: true` y un
+ejecutor de GitHub, con IP distinta a la autorizada, conectó y desplegó (corrida
+`47551688422`). El plan de reserva (agregar temporalmente la IP del ejecutor a las
+redes autorizadas, con `container.clusterAdmin`) no hizo falta y no está
+implementado.
 
 ### 6.5 Procedimiento para probarlo sin quemar crédito
 
@@ -791,18 +792,26 @@ URL de la corrida, identificador, SHA y la salida del `rollout`.
 
 | Dato | Valor |
 |---|---|
-| Corrida de `push` con el clúster apagado (publicación) | _Pendiente: aún no se ejecutó en GitHub_ |
-| Corrida con el clúster encendido (despliegue y `rollout status`) | _Pendiente_ |
-| SHA de las imágenes desplegadas | _Pendiente_ |
+| Corrida de `push` con el clúster apagado (publicación) | Corrida `47547942806` sobre `main`, commit `1abe2f3fd302001ef4f4956cfa34d8f540048c9b` (2026-12-05). `probar`, `publicar` y `desplegar` en verde. Autenticación por WIF correcta, sin llaves. `desplegar` avisó «Clúster apagado» y resumió «NO SE DESPLEGÓ». Gasto: cero (no hay clúster). |
+| Digests publicados en esa corrida | `trabajador:1abe2f3…` `sha256:76b53dea889ec963d432034ba6f665b76e93c1f9109559640dcd8af9e2fedc20`; `despachador:1abe2f3…` `sha256:5608bf7a1b315d4c3ba255ee032cd0d76b328aa11bcea04dbf8e8e2e10c1bad8` |
+| Corrida con el clúster encendido (despliegue y `rollout status`) | Corrida `47551688422` (manual sobre `main`, `exigir_cluster=true`), commit `1abe2f3`. Conexión por el endpoint DNS (`allowExternalTraffic: true`) con redes autorizadas activas, desde un ejecutor con IP distinta a la autorizada. `deployment "trabajador" successfully rolled out`, `réplicas: 3/3 listas`, un pod por nodo, imagen verificada igual a `trabajador:1abe2f3…`, Job `despachador` aceptado en seco. El PVC queda `Pending` hasta que corra el Job (`WaitForFirstConsumer`). |
+| SHA de las imágenes desplegadas | `1abe2f3fd302001ef4f4956cfa34d8f540048c9b` (`trabajador`, 3 réplicas) |
 | Gasto de la sesión, del tablero de facturación | _Pendiente_ |
 
-### 6.7 Lo que no se verificó
+### 6.7 Lo que se verificó y lo que queda sin verificar
 
-- Ninguna ejecución real en GitHub Actions: los resultados de arriba son locales.
-- La autenticación con WIF y los permisos de `container.developer` (por ejemplo,
-  para crear el `Namespace` y el `PersistentVolumeClaim`).
-- El punto de acceso DNS desde un ejecutor externo (§6.4).
-- Que `gcloud artifacts docker images describe` entregue el digest con el campo
-  usado en el resumen; si no, el resumen muestra `?` y el resto sigue funcionando.
-- `--enable-dns-access` dentro de `cluster.sh`: el indicador existe en `gcloud`,
-  pero el script con él no se ejecutó.
+Verificado en GitHub (§6.6): autenticación con WIF, permisos de `container.developer`
+(crear `Namespace`, PVC y `Deployment`), acceso por el punto DNS desde un ejecutor
+externo con las redes autorizadas activas, `--enable-dns-access` dentro de
+`cluster.sh` (`allowExternalTraffic: true`) y el rollout 3/3.
+
+Sin verificar:
+
+- El gasto de la sesión del clúster encendido (el tablero de facturación tarda en
+  actualizarse).
+- El campo `image_summary.digest` del resumen de `publicar`: el digest sí consta en
+  el log de `docker push`, pero no se comprobó la tabla del resumen.
+- El Job `despachador` no se ejecuta en el flujo (solo se valida en seco); sus
+  mediciones se hicieron con `medir.sh`.
+- El plan alternativo (autorizar temporalmente la IP del ejecutor) no hizo falta y
+  no está implementado.
