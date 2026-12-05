@@ -7,9 +7,9 @@ despachador que reparte el lote entre varios trabajadores.
 
 | Nombre completo | Código | Correo institucional |
 |---|---|---|
-|  |  |  |
-|  |  |  |
-|  |  |  |
+| Diego Andrés Bolaños | 2379918 |  |
+| Nicolás Chaparro | 2380530 |  |
+| Josué Jacinto Zambrano | 2380741 |  |
 
 El informe está en [`docs/`](docs/).
 
