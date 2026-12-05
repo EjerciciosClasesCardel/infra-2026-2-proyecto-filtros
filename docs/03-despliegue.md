@@ -10,7 +10,7 @@ sin medir lo dice.
 | Imágenes del trabajador y del despachador (`Dockerfile`) | Hecho y construido |
 | Presupuesto de CPU por réplica (`OMP_NUM_THREADS`, `MAX_EN_VUELO`) | Hecho y probado |
 | `deploy/local/docker-compose.yml` y medición con 1 y 4 trabajadores | Hecho y medido (§4) |
-| Flujo de GitHub Actions (`.github/workflows/ci-cd.yml`) | Ejecutado en GitHub: pruebas, publicación de imágenes y rama «clúster apagado» verificadas (§6.6). **Falta** la corrida con el clúster encendido (acceso por DNS, permisos y `rollout status`) |
+| Flujo de GitHub Actions (`.github/workflows/ci-cd.yml`) | Ejecutado en GitHub: pruebas, publicación de imágenes y rama «clúster apagado» verificadas (§6.6). Verificada también la corrida con el clúster encendido: acceso por DNS, permisos y `rollout status` (§6.6) |
 | Manifiestos y scripts de `deploy/nube/` | Desplegados y medidos en GKE con 1 y 3 réplicas y con 1, 2 y 3 hilos por réplica (§5.5 y §5.6); clúster eliminado tras cada sesión. Gasto: USD 0.25 la primera sesión; la segunda, pendiente (§5.5) |
 
 ## 1. Imágenes
@@ -793,8 +793,8 @@ URL de la corrida, identificador, SHA y la salida del `rollout`.
 |---|---|
 | Corrida de `push` con el clúster apagado (publicación) | Corrida `47547942806` sobre `main`, commit `1abe2f3fd302001ef4f4956cfa34d8f540048c9b` (2026-12-05). `probar`, `publicar` y `desplegar` en verde. Autenticación por WIF correcta, sin llaves. `desplegar` avisó «Clúster apagado» y resumió «NO SE DESPLEGÓ». Gasto: cero (no hay clúster). |
 | Digests publicados en esa corrida | `trabajador:1abe2f3…` `sha256:76b53dea889ec963d432034ba6f665b76e93c1f9109559640dcd8af9e2fedc20`; `despachador:1abe2f3…` `sha256:5608bf7a1b315d4c3ba255ee032cd0d76b328aa11bcea04dbf8e8e2e10c1bad8` |
-| Corrida con el clúster encendido (despliegue y `rollout status`) | _Pendiente_ |
-| SHA de las imágenes desplegadas | _Pendiente_ |
+| Corrida con el clúster encendido (despliegue y `rollout status`) | Corrida `47551688422` (manual sobre `main`, `exigir_cluster=true`), commit `1abe2f3`. Conexión por el endpoint DNS (`allowExternalTraffic: true`) con redes autorizadas activas, desde un ejecutor con IP distinta a la autorizada. `deployment "trabajador" successfully rolled out`, `réplicas: 3/3 listas`, un pod por nodo, imagen verificada igual a `trabajador:1abe2f3…`, Job `despachador` aceptado en seco. El PVC queda `Pending` hasta que corra el Job (`WaitForFirstConsumer`). |
+| SHA de las imágenes desplegadas | `1abe2f3fd302001ef4f4956cfa34d8f540048c9b` (`trabajador`, 3 réplicas) |
 | Gasto de la sesión, del tablero de facturación | _Pendiente_ |
 
 ### 6.7 Lo que no se verificó
