@@ -11,7 +11,7 @@ sin medir lo dice.
 | Presupuesto de CPU por réplica (`OMP_NUM_THREADS`, `MAX_EN_VUELO`) | Hecho y probado |
 | `deploy/local/docker-compose.yml` y medición con 1 y 4 trabajadores | Hecho y medido (§4) |
 | Flujo de GitHub Actions (`.github/workflows/ci-cd.yml`) | Ejecutado en GitHub: pruebas, publicación de imágenes y rama «clúster apagado» verificadas (§6.6). Verificada también la corrida con el clúster encendido: acceso por DNS, permisos y `rollout status` (§6.6) |
-| SonarQube (`sonar-project.properties`, `calidad/`, `.github/workflows/calidad.yml`) | Análisis local ejecutado antes y después de corregir 2 hallazgos de Kubernetes (§7); C++ no lo analiza la edición Community; el flujo de GitHub sin ejecutar |
+| SonarQube (`sonar-project.properties`, `calidad/`, `.github/workflows/calidad.yml`) | Análisis local ejecutado antes y después de corregir 2 hallazgos de Kubernetes (§7); C++ no lo analiza la edición Community; el flujo de GitHub (contenedor dentro del ejecutor) escrito y probado en local, sin ejecutar en GitHub |
 | Manifiestos y scripts de `deploy/nube/` | Desplegados y medidos en GKE con 1 y 3 réplicas y con 1, 2 y 3 hilos por réplica (§5.5 y §5.6); clúster eliminado tras cada sesión. Gasto: USD 0.25 la primera sesión; la segunda, pendiente (§5.5) |
 
 ## 1. Imágenes
@@ -829,11 +829,11 @@ aplicación del Marketplace de GitHub ni configuración manual fuera del reposit
 |---|---|---|
 | Configuración del proyecto | `sonar-project.properties` | Qué se analiza (`sonar.sources`, `sonar.tests`, exclusiones). **No contiene token ni contraseña.** |
 | Servidor y escáner en contenedor | `calidad/docker-compose.yml`, `calidad/analizar.sh` | Levanta la imagen oficial `sonarqube:community` en `127.0.0.1:9000`, ejecuta `sonarsource/sonar-scanner-cli`, exporta la evidencia a `calidad/evidencia/` y apaga todo. |
-| Escáner en GitHub Actions | `.github/workflows/calidad.yml` | Ejecuta la imagen oficial del escáner (fijada por digest) contra el servidor de `SONAR_HOST_URL`, con el token en el secreto `SONAR_TOKEN`. |
+| Contenedor y escáner dentro de GitHub Actions | `.github/workflows/calidad.yml` | El ejecutor levanta la misma imagen oficial de SonarQube en un contenedor, ejecuta el escáner oficial con `calidad/analizar.sh`, escribe las medidas y los hallazgos en el resumen de la ejecución y sube los JSON como artefacto `evidencia-sonar`. Sin secretos ni cuentas externas. |
 
-Las dos ejecuciones son *válidas* según el enunciado porque el escáner lee el
-`sonar-project.properties` del repositorio y el servidor es la imagen oficial (contenedor) o uno
-al que el flujo apunta con un secreto. Para repetir el análisis local:
+Las dos ejecuciones son *válidas* según el enunciado: en ambas el escáner oficial lee el
+`sonar-project.properties` del repositorio y el servidor es la imagen oficial de SonarQube en un
+contenedor, en local o dentro del flujo. Para repetir el análisis local:
 
 ```console
 $ bash calidad/analizar.sh                    # levanta, analiza, exporta y apaga
@@ -842,10 +842,10 @@ $ MANTENER=1 bash calidad/analizar.sh         # deja el servidor en http://127.0
 $ bash calidad/analizar.sh apagar             # lo apaga y borra
 ```
 
-Las imágenes quedaron fijadas por digest en esta sesión:
-`sonarqube@sha256:94ee8e7807f7eabc591eb00000a71d6d4e13327e631a3af0cd9b8abe2d3d6be6` y
-`sonar-scanner-cli@sha256:8bb84373f00346f9a579adb7ccb2999f8cd050ab7167fa9ae08a16069de03c84`
-(esta última es la que usa `calidad.yml`).
+Las dos imágenes están fijadas por digest, en `calidad/docker-compose.yml` y en `calidad/analizar.sh`
+(que usa también `calidad.yml`): `sonarqube@sha256:94ee8e78…6be6` y
+`sonar-scanner-cli@sha256:8bb84373…3c84`. El análisis de antes y después (§7.3) se hizo con esas mismas
+imágenes.
 
 **Qué se analiza y qué no.** El escáner reportó 7 archivos de Python, 6 manifiestos de
 Kubernetes y los Dockerfiles. **No analiza el motor en C++**: el servidor lo avisa con
@@ -858,9 +858,8 @@ análisis de Sonar**. Tampoco analizó los scripts de `deploy/nube/*.sh`.
 
 | Dato | Dónde vive | En el repositorio |
 |---|---|---|
-| `SONAR_TOKEN` (CI) | **Secreto** de GitHub (Settings > Secrets and variables > Actions > Secrets) | No |
-| `SONAR_HOST_URL`, `SONAR_ORGANIZATION`, `SONAR_PROJECT_KEY` (CI) | Variables de GitHub (no son credenciales) | No |
-| Contraseña y token del servidor local | Se generan al azar en cada ejecución; el token queda en `calidad/sonar-token.local` (ignorado por git) y se borra al apagar | No |
+| Contraseña y token del servidor (local y CI) | Se generan al azar en cada ejecución; el token queda en `calidad/sonar-token.local` (ignorado por git) y se borra al apagar el contenedor, que en CI muere con el ejecutor | No |
+| Secretos o variables de GitHub para Sonar | **Ninguno**: el servidor vive dentro de la ejecución y no hay cuenta externa que autenticar | No |
 
 `calidad/analizar.sh` contiene la cadena `admin:admin`: es la credencial de fábrica de un contenedor
 desechable que escucha solo en `127.0.0.1`, y lo primero que hace el script es cambiarla por una
@@ -993,7 +992,8 @@ El código de Python y de C++ **no cambió**; solo los manifiestos. Aun así, se
 El servidor local usa unos 2 GB de memoria mientras corre y el análisis dura unos 14 s; no toca
 Google Cloud. Las dos imágenes ocupan unos 3.9 GB en disco (`docker rmi` las quita).
 
-**Sin verificar:** el flujo `calidad.yml` no se ha ejecutado en GitHub. Necesita un servidor
-alcanzable desde Internet (SonarCloud o uno propio), la variable `SONAR_HOST_URL` y el secreto
-`SONAR_TOKEN`; sin ellos se omite con un aviso y no falla. Además, `cognitive_complexity`
-total del proyecto es 127 y no se atendió.
+**Sin verificar:** el flujo `calidad.yml` está escrito y su ruta (contenedor, escáner, exportación y
+resumen) se probó en local con las mismas imágenes, pero **todavía no se ejecutó en GitHub**; el
+ejecutor aporta lo que no se puede comprobar aquí (memoria disponible y arranque de Elasticsearch).
+Cuando corra, su evidencia es el resumen de la ejecución y el artefacto `evidencia-sonar`.
+Además, `cognitive_complexity` total del proyecto es 127 y no se atendió.

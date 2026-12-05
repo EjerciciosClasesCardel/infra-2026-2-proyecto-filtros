@@ -17,6 +17,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 COMPOSE=(docker compose -f calidad/docker-compose.yml -p ipd-sonar)
 SERVIDOR="http://127.0.0.1:9000"
+# Imagen oficial del escáner, fijada por digest (la etiqueta `latest` se mueve).
+ESCANER="sonarsource/sonar-scanner-cli@sha256:8bb84373f00346f9a579adb7ccb2999f8cd050ab7167fa9ae08a16069de03c84"
 ETIQUETA="${ETIQUETA:-analisis}"
 SALIDA="calidad/evidencia"
 ARCHIVO_TOKEN="calidad/sonar-token.local"
@@ -56,7 +58,7 @@ token="$(cat "$ARCHIVO_TOKEN")"
 echo "== ejecutando sonar-scanner =="
 docker run --rm --network host \
     -e SONAR_HOST_URL="$SERVIDOR" -e SONAR_TOKEN="$token" \
-    -v "$PWD:/usr/src" sonarsource/sonar-scanner-cli:latest
+    -v "$PWD:/usr/src" "$ESCANER"
 
 echo "== esperando el procesamiento del análisis =="
 # La tarea queda en la cola ("queue") hasta que el servidor la procesa; el análisis
