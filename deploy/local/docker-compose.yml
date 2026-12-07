@@ -1,0 +1,31 @@
+services:
+  trabajador:
+    build:
+      context: ../..
+      dockerfile: trabajador/Dockerfile
+    environment:
+      OMP_NUM_THREADS: "2"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/readyz', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+
+  despachador:
+    build:
+      context: ../..
+      dockerfile: despachador/Dockerfile
+    environment:
+      URL_TRABAJADOR: "http://trabajador:8000"
+      CONCURRENCIA: "8"
+      ENTORNO: "local"
+      TRABAJADORES: "${TRABAJADORES:-1}"
+      ARCHIVO_CSV: "/mediciones/servicio.csv"
+    volumes:
+      - ../../datos:/datos
+      - ../../mediciones:/mediciones
+    depends_on:
+      trabajador:
+        condition: service_healthy

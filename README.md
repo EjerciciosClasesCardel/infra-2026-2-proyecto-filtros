@@ -133,3 +133,26 @@ De ellas depende que la comparación byte a byte signifique algo.
 3. **Las reducciones son sobre enteros.** El histograma acumula contadores
    enteros y Otsu trabaja sobre el histograma, así que el resultado no depende
    del orden en que los hilos acumulen.
+   
+
+## Levantar el servicio local (Docker Compose)
+
+Desde la raíz del repositorio, en PowerShell:
+
+```powershell
+$c = "deploy/local/docker-compose.yml"
+$env:TRABAJADORES = "1"
+docker compose -f $c up --build --scale trabajador=1
+```
+
+Con cuatro trabajadores: `docker compose -f $c down`, luego `$env:TRABAJADORES = "4"` y
+`docker compose -f $c up --build --scale trabajador=4`. El detalle está en
+[`docs/03-despliegue.md`](docs/03-despliegue.md).
+
+Las imágenes de `datos/entrada/` no se versionan. Para generar las 64 de 1024x1024 (en Linux o WSL):
+
+```bash
+make -C motor generar
+mkdir -p datos/entrada
+for i in $(seq -w 1 64); do motor/generar datos/entrada/imagen_$i.ppm 1024 1024; done
+```
