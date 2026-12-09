@@ -111,6 +111,20 @@ for caso in "sobel:un canal" "gris,gris:tres canales" "otsu:un canal"; do
     fi
 done
 
+echo "Histogramas, ecualización y Otsu:"
+if ./probar_histograma > "$trabajo/histograma.txt" 2>&1; then
+    cat "$trabajo/histograma.txt"
+else
+    cat "$trabajo/histograma.txt"
+    fallos=$((fallos + 1))
+fi
+
+echo "Cadena completa de histograma, ecualización y Otsu:"
+OMP_NUM_THREADS=8 ./motor gris,ecualizar,otsu tests/datos/entrada.ppm "$trabajo/cadena-paralela.pgm"
+./motor gris,ecualizar,otsu tests/datos/entrada.ppm "$trabajo/cadena-secuencial.pgm" --secuencial
+revisar "cadena completa paralela idéntica a la secuencial" \
+    ./comparar "$trabajo/cadena-paralela.pgm" "$trabajo/cadena-secuencial.pgm"
+
 echo
 if [ "$fallos" -eq 0 ]; then
     echo "todas las pruebas pasaron"
@@ -118,3 +132,5 @@ else
     echo "$fallos prueba(s) fallaron"
 fi
 exit "$fallos"
+
+

@@ -278,3 +278,231 @@ la directa con `--secuencial` y luego `gaussiano2p`, `gaussiano` y `sobel` con
 1, 2, 4 y 8 hilos. Deja las filas en `mediciones/localidad.csv` con las mismas
 columnas que `motor.csv`. `bench/tabla.py` lee cualquiera de los dos archivos
 y escribe las tablas de $T(p)$, $S(p)$ y $E(p)$ en Markdown.
+
+## Histograma, ecualización y umbralización de Otsu
+
+### Implementación
+
+Se implementaron tres variantes para calcular el histograma de imágenes en escala de grises:
+
+- **Secuencial:** recorre los píxeles y acumula sus frecuencias en un único histograma.
+- **Paralelo compartido:** varios hilos actualizan un histograma común mediante operaciones atómicas (`atomic update`).
+- **Paralelo privado:** cada hilo construye su propio histograma y, al finalizar, los histogramas parciales se combinan.
+
+La implementación privada reduce la contención entre hilos, mientras que la compartida puede presentar un costo elevado debido a la sincronización de las actualizaciones.
+
+También se implementaron versiones secuenciales y paralelas de la ecualización del histograma y de la umbralización de Otsu.
+
+La ecualización calcula una distribución acumulada de las frecuencias para construir una tabla de consulta (LUT), que transforma las intensidades originales.
+
+Otsu utiliza el histograma para determinar automáticamente un umbral que separa los píxeles en dos clases, buscando maximizar la varianza entre clases.
+
+### Metodología de medición
+
+Las mediciones se realizaron sobre una imagen en escala de grises de 2048 × 2048 píxeles. Se probaron configuraciones de 1, 2, 4 y 8 hilos.
+
+Cada configuración se ejecutó nueve veces. Se descartó la primera ejecución y se calculó la mediana de las ocho restantes para reducir la influencia de variaciones iniciales.
+
+Los tiempos se expresan en milisegundos.
+
+### Resultados de histograma
+
+| Implementación | Hilos | Tiempo (ms) |
+|---|---:|---:|
+| Secuencial | 1 | 2.34 |
+| Compartido | 1 | 41.60 |
+| Compartido | 2 | 17.99 |
+| Compartido | 4 | 30.40 |
+| Compartido | 8 | 23.46 |
+| Privado | 1 | 2.63 |
+| Privado | 2 | 1.17 |
+| Privado | 4 | 0.70 |
+| Privado | 8 | 6.02 |
+
+La implementación privada obtuvo su mejor resultado con cuatro hilos: aproximadamente 0.70 ms frente a 2.34 ms de la implementación secuencial, lo que representa una aceleración aproximada de 3.36 veces.
+
+La implementación compartida presentó tiempos considerablemente mayores. Esto se debe a la contención generada cuando varios hilos intentan actualizar simultáneamente las mismas posiciones del histograma mediante operaciones atómicas.
+
+Con ocho hilos, la versión privada también presentó una disminución del rendimiento. Este comportamiento puede estar relacionado con los costos de ejecución y sincronización, por lo que no se debe asumir que aumentar el número de hilos siempre mejora el tiempo.
+
+### Resultados de ecualización y Otsu
+
+| Operación | Tiempo secuencial (ms) | Mejor tiempo paralelo (ms) | Hilos | Aceleración |
+|---|---:|---:|---:|---:|
+| Ecualización | 8.23 | 1.81 | 8 | 4.54x |
+| Otsu | 9.91 | 4.31 | 4 | 2.30x |
+
+La ecualización obtuvo su mejor tiempo con ocho hilos, mientras que Otsu alcanzó su mejor resultado con cuatro.
+
+En Otsu, el uso de ocho hilos aumentó el tiempo de ejecución. Esto muestra que el paralelismo tiene costos adicionales y que la configuración óptima depende del algoritmo y del tamaño de los datos.
+
+### Comparación de otros filtros
+
+Las mediciones también permiten comparar las implementaciones paralelas de los filtros existentes con sus respectivas versiones secuenciales.
+
+| Filtro | Secuencial (ms) | Mejor paralelo (ms) | Hilos | Aceleración |
+|---|---:|---:|---:|---:|
+| Gris | 23.16 | 3.23 | 8 | 7.18x |
+| Caja | 120.96 | 13.87 | 8 | 8.72x |
+| Gaussiano | 125.26 | 16.59 | 4 | 7.55x |
+| Gaussiano de dos pasadas | 108.99 | 46.95 | 8 | 2.32x |
+| Gaussiano 5x5 | 227.08 | 23.89 | 8 | 9.50x |
+| Sobel | 25.59 | 7.75 | 8 | 3.30x |
+
+Los resultados muestran que el mejor número de hilos varía según el filtro. En particular, el gaussiano obtuvo su mejor resultado con cuatro hilos, mientras que los demás filtros de esta tabla alcanzaron su mejor tiempo con ocho.
+
+### Reproducción de las mediciones
+
+Desde el directorio `motor`, se pueden ejecutar las mediciones con:
+
+```bash
+bash bench/medir.sh /tmp/imagen_medicion.ppm
+python3 bench/tabla.py ../mediciones/motor.csv
+
+```
+
+Las mediciones dependen del procesador, la carga del sistema, la memoria disponible y la configuración de ejecución. Por tanto, los tiempos pueden variar entre equipos y ejecuciones.
+
+### Análisis de contención y false sharing en los histogramas
+
+La implementación compartida utiliza `atomic update` para proteger las
+actualizaciones concurrentes del histograma. Aunque esto garantiza la
+correctitud, introduce sincronización: varios hilos pueden intentar
+incrementar simultáneamente los mismos contadores. Esta contención explica
+el costo elevado observado en esta variante.
+
+En la implementación privada, cada hilo actualiza su propio histograma y,
+al terminar el recorrido de los píxeles, los histogramas parciales se
+combinan. Cada histograma contiene 256 contadores de tipo `uint64_t`, por
+lo que ocupa 2048 bytes.
+
+Los histogramas se almacenan consecutivamente en un `std::vector`.
+Como 2048 es múltiplo de 64 bytes, sus límites coinciden con límites de
+líneas de caché si la dirección inicial está alineada a 64 bytes. Sin
+embargo, el alineamiento inicial no está garantizado explícitamente por
+esta implementación.
+
+Por tanto, puede existir false sharing en los límites entre histogramas
+si dos hilos modifican datos ubicados en una misma línea de caché. No se
+realizó una medición aislada que permita afirmar que este fenómeno sea la
+causa de la degradación observada con ocho hilos. También pueden influir
+los costos de paralelismo, sincronización y planificación.
+
+Este comportamiento debe distinguirse de la contención de la versión
+compartida: en esta última existe competencia por los mismos contadores y
+se utilizan operaciones atómicas; en la privada, cada hilo tiene su propio
+acumulador y el posible false sharing depende de la distribución física
+de esos acumuladores en memoria.
+
+### Ley de Amdahl y escalabilidad
+
+La ley de Amdahl permite estimar el límite de aceleración de un programa
+paralelo cuando una parte del trabajo no puede ejecutarse simultáneamente.
+
+La aceleración teórica se expresa como:
+
+\[
+S(p)=\frac{1}{s+\frac{1-s}{p}}
+\]
+
+donde:
+
+- \(S(p)\) es la aceleración con \(p\) procesadores.
+- \(s\) es la fracción secuencial del trabajo.
+- \(1-s\) es la fracción que puede ejecutarse en paralelo.
+- \(p\) es la cantidad de procesadores.
+
+En la práctica, el rendimiento también depende de los costos de creación
+y coordinación de hilos, sincronización, acceso a memoria y combinación
+de resultados. Por eso, agregar procesadores no garantiza una reducción
+proporcional del tiempo.
+
+En las mediciones realizadas, el histograma privado alcanzó su mejor
+tiempo con cuatro hilos (0.70 ms), mientras que con ocho hilos su tiempo
+aumentó a 6.02 ms. Otsu también obtuvo su mejor resultado con cuatro
+hilos (4.31 ms), y con ocho hilos presentó un aumento del tiempo.
+
+Estos resultados muestran que la escalabilidad depende de la operación
+y de sus costos asociados. No se calcula una fracción secuencial
+experimental exacta a partir de estos tiempos, ya que las mediciones
+incluyen sobrecostos de ejecución paralela.
+
+### Perfilado con Callgrind
+
+Se utilizó Valgrind Callgrind para analizar la ejecución secuencial de
+Otsu sobre una imagen en escala de grises de 2048 × 2048 píxeles.
+
+Se realizaron dos ejecuciones: una contabilizando instrucciones y otra
+activando la simulación de caché y predicción de saltos mediante las
+opciones `--cache-sim=yes` y `--branch-sim=yes`.
+
+El perfil detallado registró los siguientes resultados:
+
+| Métrica | Resultado |
+|---|---:|
+| Instrucciones ejecutadas | 74,023,742 |
+| Lecturas de datos | 21,639,361 |
+| Escrituras de datos | 8,854,926 |
+| Fallos de caché de datos L1 | 411,623 |
+| Fallos de caché de último nivel | 301,495 |
+| Fallos de caché de instrucciones L1 | 2,641 |
+| Saltos condicionales e indirectos | 8,765,965 |
+| Predicciones incorrectas de saltos | 16,463 |
+
+La función `otsu_secuencial` concentró 71,780,624 instrucciones, equivalentes
+al 96.97 % del total contabilizado. Esto indica que el cálculo de Otsu
+representa la mayor parte del trabajo observado en esta ejecución.
+
+Los fallos de caché de datos L1 representaron aproximadamente el 1.3 %
+de las referencias de datos. Los fallos de último nivel representaron
+aproximadamente el 1.0 %. La tasa global de predicciones incorrectas de
+saltos fue del 0.2 %.
+
+Estos resultados corresponden a una simulación de Callgrind y no a
+contadores físicos obtenidos directamente del procesador. Además, el
+perfilado se realizó sobre la versión secuencial de Otsu, por lo que no
+permite medir directamente la contención entre hilos de las versiones
+paralelas.
+
+Los archivos generados se conservaron en `mediciones/`:
+
+- `callgrind_otsu.out`: perfil inicial.
+- `callgrind_otsu_detallado.out`: perfil con simulación de caché y saltos.
+
+### Gráficas de rendimiento
+
+Se generaron dos gráficas a partir de `mediciones/motor.csv`, utilizando
+la mediana de las ejecuciones después de descartar la primera repetición.
+
+La primera muestra los tiempos de ejecución para las diferentes
+cantidades de hilos:
+
+![Tiempos de ejecución del motor](../mediciones/tiempos_motor.png)
+
+La segunda muestra el speedup con respecto a la ejecución paralela con
+un hilo. La línea discontinua representa la aceleración ideal:
+
+![Speedup del motor](../mediciones/speedup_motor.png)
+
+Estas gráficas permiten observar que la aceleración no es uniforme:
+algunos filtros escalan mejor que otros y, en ciertos casos, aumentar
+el número de hilos puede empeorar el rendimiento.
+
+### Características del equipo de medición
+
+Las mediciones se realizaron en Ubuntu ejecutado sobre WSL2, en un equipo
+con las siguientes características:
+
+| Característica | Valor |
+|---|---|
+| Procesador | Intel Core i3-N305 |
+| Núcleos físicos | 8 |
+| Hilos de hardware | 8 |
+| Procesadores disponibles en WSL | 8 |
+| Memoria total disponible en WSL | Aproximadamente 3.6 GiB |
+| Memoria disponible durante la consulta | Aproximadamente 3.2 GiB |
+
+Los tiempos obtenidos pueden variar según la carga del sistema, los
+recursos asignados a WSL2 y las condiciones de ejecución. Por ello, los
+resultados representan el comportamiento observado en este entorno y
+no deben interpretarse como valores universales para otros equipos.
