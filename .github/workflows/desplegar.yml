@@ -1,0 +1,97 @@
+name: Motor y despliegue GKE
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  pruebas:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compilar y probar motor (sin avisos)
+        run: make -C motor CXXFLAGS='-std=c++17 -O2 -Wall -Wextra -Werror -fopenmp' pruebas
+      - name: Validar Python
+        run: python3 -m compileall -q trabajador despachador deploy/nube/scripts
+      - name: Pruebas de manifiestos y mediciones
+        run: python3 -m unittest discover -s deploy/nube/scripts -p 'test_*.py' -v
+  desplegar:
+    needs: pruebas
+    if: ${{ vars.GKE_ENABLED == 'true' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master') && github.event_name != 'pull_request' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    permissions:
+      contents: read
+      id-token: write
+    concurrency:
+      group: gke-filtros-${{ github.repository }}
+      cancel-in-progress: false
+    env:
+      PROJECT_ID: ${{ vars.GCP_PROJECT }}
+      REGION: ${{ vars.GCP_REGION }}
+      ZONE: ${{ vars.GKE_ZONE }}
+      CLUSTER: ${{ vars.GKE_CLUSTER }}
+      REPOSITORY: ${{ vars.AR_REPOSITORY }}
+      CORRIDA: gh-${{ github.run_id }}-${{ github.run_attempt }}
+      EVIDENCIA: evidencias-gke
+    steps:
+      - uses: actions/checkout@v4
+      - name: Preparar referencias inmutables
+        shell: bash
+        run: |
+          set -euo pipefail
+          : "${PROJECT_ID:?}" "${REGION:?}" "${ZONE:?}" "${CLUSTER:?}" "${REPOSITORY:?}"
+          base="${REGION}-docker.pkg.dev/${PROJECT_ID}/${REPOSITORY}"
+          echo "IMAGEN_TRABAJADOR=${base}/trabajador:${GITHUB_SHA}" >> "$GITHUB_ENV"
+          echo "IMAGEN_DESPACHADOR=${base}/despachador:${GITHUB_SHA}" >> "$GITHUB_ENV"
+      - name: Construir imágenes
+        run: |
+          docker build -f trabajador/Dockerfile -t "$IMAGEN_TRABAJADOR" .
+          docker build -f despachador/Dockerfile -t "$IMAGEN_DESPACHADOR" .
+      - name: Comprobar ejecutables de las imágenes
+        shell: bash
+        run: |
+          set -euo pipefail
+          codigo=0
+          salida=$(docker run --rm --entrypoint /usr/local/bin/motor "$IMAGEN_TRABAJADOR" 2>&1) || codigo=$?
+          printf '%s\n' "$salida"
+          test "$codigo" -eq 2
+          grep -q 'uso:' <<< "$salida"
+          docker run --rm --entrypoint /usr/local/bin/generar "$IMAGEN_DESPACHADOR" /tmp/prueba.ppm 16 16
+      - name: Autenticar con identidad federada
+        uses: google-github-actions/auth@v3
+        with:
+          project_id: ${{ vars.GCP_PROJECT }}
+          workload_identity_provider: ${{ secrets.WIF_PROVIDER }}
+          service_account: ${{ secrets.GCP_SA }}
+      - uses: google-github-actions/setup-gcloud@v3
+      - name: Publicar imágenes SHA (reutiliza etiqueta si ya existe)
+        run: |
+          set -euo pipefail
+          gcloud auth configure-docker "${REGION}-docker.pkg.dev" --quiet
+          for imagen in "$IMAGEN_TRABAJADOR" "$IMAGEN_DESPACHADOR"; do
+            if gcloud artifacts docker images describe "$imagen" --project "$PROJECT_ID" >/dev/null 2>&1; then
+              echo "Etiqueta ya publicada: $imagen"
+            else
+              docker push "$imagen"
+            fi
+          done
+      - name: Conectar a GKE
+        uses: google-github-actions/get-gke-credentials@v3
+        with:
+          project_id: ${{ vars.GCP_PROJECT }}
+          cluster_name: ${{ vars.GKE_CLUSTER }}
+          location: ${{ vars.GKE_ZONE }}
+      - name: Aplicar manifiestos y medir 1 y 3 réplicas
+        run: bash deploy/nube/scripts/desplegar.sh
+      - name: Guardar evidencias y CSV
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gke-${{ github.run_id }}-${{ github.run_attempt }}
+          path: evidencias-gke/
+          if-no-files-found: warn
+          retention-days: 14

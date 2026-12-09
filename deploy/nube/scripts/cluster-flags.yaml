@@ -1,0 +1,8 @@
+# Clúster Standard zonal para evitar crear tres pools por defecto.
+--num-nodes: 1
+--machine-type: e2-standard-4
+--disk-type: pd-balanced
+--disk-size: 30
+--release-channel: regular
+--enable-ip-alias: true
+--scopes: https://www.googleapis.com/auth/cloud-platform

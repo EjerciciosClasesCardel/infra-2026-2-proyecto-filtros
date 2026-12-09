@@ -3,3 +3,12 @@ datos
 docs
 mediciones
 **/__pycache__
+motor/motor
+motor/comparar
+motor/generar
+motor/arnes
+gha-creds-*.json
+.kube
+.env
+.scannerwork
+evidencias-gke

@@ -1,0 +1,94 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: despachador
+  namespace: filtros
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 900
+  template:
+    metadata:
+      labels:
+        app: despachador
+    spec:
+      restartPolicy: Never
+      securityContext:
+        runAsUser: 10001
+        runAsGroup: 10001
+        runAsNonRoot: true
+        fsGroup: 10001
+
+      initContainers:
+        - name: preparar-permisos
+          image: despachador-proyecto:local
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            runAsUser: 0
+            runAsGroup: 0
+            runAsNonRoot: false
+            allowPrivilegeEscalation: false
+          command:
+            - sh
+            - -c
+            - |
+              mkdir -p /datos/entrada /datos/salida /datos/mediciones &&
+              chown -R 10001:10001 /datos &&
+              chmod -R u+rwX /datos &&
+              echo "Permisos configurados correctamente"
+          resources:
+            requests:
+              cpu: "50m"
+              memory: "32Mi"
+            limits:
+              cpu: "200m"
+              memory: "64Mi"
+          volumeMounts:
+            - name: lote
+              mountPath: /datos
+
+        - name: preparar-lote
+          image: despachador-proyecto:local
+          imagePullPolicy: IfNotPresent
+          command: ["python", "-u", "/app/preparar_lote.py"]
+          envFrom:
+            - configMapRef:
+                name: configuracion-filtros
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "64Mi"
+            limits:
+              cpu: "1"
+              memory: "128Mi"
+          volumeMounts:
+            - name: lote
+              mountPath: /datos
+      containers:
+        - name: despachador
+          image: despachador-proyecto:local
+          imagePullPolicy: IfNotPresent
+          command: ["sh", "-c", "python -u /app/app.py && cat /datos/mediciones/servicio.csv"]
+          envFrom:
+            - configMapRef:
+                name: configuracion-filtros
+          env:
+            - name: ENTORNO
+              value: "minikube"
+            - name: TRABAJADORES
+              value: "3"
+            - name: ARCHIVO_CSV
+              value: "/datos/mediciones/servicio.csv"
+          resources:
+            requests:
+              cpu: "200m"
+              memory: "128Mi"
+            limits:
+              cpu: "1"
+              memory: "256Mi"
+          volumeMounts:
+            - name: lote
+              mountPath: /datos
+      volumes:
+        - name: lote
+          persistentVolumeClaim:
+            claimName: lote

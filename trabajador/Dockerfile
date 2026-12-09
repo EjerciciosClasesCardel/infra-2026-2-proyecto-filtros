@@ -39,5 +39,11 @@ COPY --from=compilacion /motor/motor /usr/local/bin/motor
 # Puerto del servidor
 EXPOSE 8000
 
+RUN groupadd -g 10001 appuser && \
+    useradd -u 10001 -g 10001 -m appuser
+
+# Ejecutar la aplicación sin privilegios de root
+USER appuser
+
 # Iniciar el servidor
 CMD ["python", "app.py"]

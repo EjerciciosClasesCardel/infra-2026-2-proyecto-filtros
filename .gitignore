@@ -10,3 +10,10 @@ motor/arnes
 *.pgm
 !motor/tests/datos/*.ppm
 !motor/tests/datos/*.pgm
+
+# Archivos generados y credenciales (fase 3)
+__pycache__/
+gha-creds-*.json
+.kube/
+.env
+.scannerwork/
