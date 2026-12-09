@@ -131,3 +131,28 @@ De ellas depende que la comparación byte a byte signifique algo.
 3. **Las reducciones son sobre enteros.** El histograma acumula contadores
    enteros y Otsu trabaja sobre el histograma, así que el resultado no depende
    del orden en que los hilos acumulen.
+
+## Servicio local
+
+Requisitos: Docker con Compose v2.
+
+```bash
+# construir y procesar el lote completo (genera 64 imágenes de 1024x1024 la primera vez)
+cd deploy/local
+docker compose up --build --exit-code-from despachador
+
+# medir con 4 trabajadores
+TRABAJADORES=4 docker compose up -d --wait --scale trabajador=4 trabajador
+TRABAJADORES=4 docker compose run --rm --no-deps despachador
+docker compose down
+```
+
+Probar el trabajador sin Docker:
+
+```bash
+make -C motor
+python3 -m venv .venv && source .venv/bin/activate
+pip install -r trabajador/requirements.txt
+MOTOR=./motor/motor flask --app trabajador/app run --port 8000
+curl -s localhost:8000/readyz
+```
