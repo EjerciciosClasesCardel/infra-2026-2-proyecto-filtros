@@ -1,0 +1,47 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  motor:
+    name: Motor - compilar y probar
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compilar y correr las pruebas
+        run: make -C motor pruebas
+
+  scripts:
+    name: Scripts de despliegue
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: shellcheck
+        run: shellcheck deploy/nube/*.sh
+
+  sonar:
+    name: SonarQube
+    runs-on: ubuntu-latest
+    env:
+      BUILD_WRAPPER_OUT_DIR: build_wrapper_output
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # el análisis necesita el historial completo
+      - name: Instalar el build wrapper
+        uses: SonarSource/sonarqube-scan-action/install-build-wrapper@v8
+      - name: Compilar con el build wrapper
+        run: build-wrapper-linux-x86-64 --out-dir "$BUILD_WRAPPER_OUT_DIR" make -C motor clean all
+      - name: Analizar
+        uses: SonarSource/sonarqube-scan-action@v8
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        with:
+          args: >
+            --define sonar.cfamily.compile-commands="${{ env.BUILD_WRAPPER_OUT_DIR }}/compile_commands.json"
