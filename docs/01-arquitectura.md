@@ -65,6 +65,7 @@ Filtros válidos: `gris`, `caja`, `gaussiano`, `sobel`, `otsu`.
 | El motor falla con la imagen | 400 con el `stderr` del motor. |
 | El trabajador todavía no está listo | El despachador espera a que el `healthcheck` pase (`depends_on: service_healthy`). |
 | Una réplica cae | Compose y Kubernetes pueden reiniciarla. Las otras siguen atendiendo porque no hay estado compartido. |
+
 ## Por qué las imágenes viajan en crudo
 
 El cuerpo de `POST /procesar` son los bytes del PPM tal cual (`application/octet-stream`), y la respuesta son los bytes del PGM. No se usa JSON con base64 por tres razones:
