@@ -10,3 +10,5 @@ motor/arnes
 *.pgm
 !motor/tests/datos/*.ppm
 !motor/tests/datos/*.pgm
+.venv/
+__pycache__/
