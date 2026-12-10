@@ -14,14 +14,16 @@ Hay dos niveles de paralelismo: **dentro de cada imagen** (hilos OpenMP en el mo
 
 ```mermaid
 flowchart LR
-    V[(volumen lote<br>/datos/entrada)] --> D[Despachador<br>ThreadPoolExecutor]
-    D -- POST /procesar --> T1[Trabajador 1]
-    D -- POST /procesar --> T2[Trabajador 2]
-    D -- POST /procesar --> Tn[Trabajador N]
-    T1 --> M1[motor C++/OpenMP]
-    T2 --> M2[motor C++/OpenMP]
-    Tn --> Mn[motor C++/OpenMP]
-    D --> S[(/datos/salida)]
+    subgraph A[Almacenamiento: volumen lote]
+        E[(entrada/)]
+        S[(salida/)]
+    end
+    E -- lee --> D[Despachador<br>ThreadPoolExecutor]
+    D -- escribe --> S
+    D -- POST /procesar --> SV{{trabajador:8000<br>DNS de Compose / Service}}
+    SV --> T1[Trabajador 1<br>Flask + motor C++]
+    SV --> T2[Trabajador 2<br>Flask + motor C++]
+    SV --> Tn[Trabajador N<br>Flask + motor C++]
     D --> C[mediciones/servicio.csv]
 ```
 
@@ -52,7 +54,7 @@ Filtros válidos: `gris`, `caja`, `gaussiano`, `sobel`, `otsu`.
 - **gunicorn con 2 procesos** atiende peticiones simultáneas dentro de cada contenedor. El servidor de desarrollo de Flask no sirve para producción.
 - **El despachador usa hilos** (`ThreadPoolExecutor`). Cada petición pasa casi todo el tiempo esperando la red, y mientras espera se libera el GIL, así que los hilos bastan y no hacen falta procesos.
 - **El balanceo es por DNS.** En Compose, el nombre `trabajador` resuelve a todas las réplicas. En GKE, el `Service` hace lo mismo. El despachador no conoce cuántos trabajadores hay.
-- **La configuración va en variables de ambiente** (`TRABAJADOR_URL`, `CONCURRENCIA`, `FILTROS`, `OMP_NUM_THREADS`). La misma imagen sirve para local y para la nube.
+- **La configuración va en variables de ambiente** (`URL_TRABAJADOR`, `CONCURRENCIA`, `FILTROS`, `OMP_NUM_THREADS`). La misma imagen sirve para local y para la nube.
 - **El lote se genera dentro del volumen.** Si `/datos/entrada` está vacío, el despachador genera las 64 imágenes de 1024x1024 con `generar`. Así todo se levanta con una sola orden y no se suben imágenes grandes al repositorio.
 
 ## Manejo de fallos
@@ -63,3 +65,16 @@ Filtros válidos: `gris`, `caja`, `gaussiano`, `sobel`, `otsu`.
 | El motor falla con la imagen | 400 con el `stderr` del motor. |
 | El trabajador todavía no está listo | El despachador espera a que el `healthcheck` pase (`depends_on: service_healthy`). |
 | Una réplica cae | Compose y Kubernetes pueden reiniciarla. Las otras siguen atendiendo porque no hay estado compartido. |
+## Por qué las imágenes viajan en crudo
+
+El cuerpo de `POST /procesar` son los bytes del PPM tal cual (`application/octet-stream`), y la respuesta son los bytes del PGM. No se usa JSON con base64 por tres razones:
+
+- **Tamaño:** base64 agrega un tercio. Una imagen de 1024x1024 a color pesa unos 3 MB y pasaría a 4 MB, así que en un lote de 64 imágenes serían unos 64 MB más por la red solo de ida.
+- **Cómputo:** codificar y decodificar en cada petición es trabajo extra que no aporta nada, y en Python pasa por el GIL.
+- **Simplicidad:** el trabajador escribe el cuerpo directo a un archivo y se lo pasa al motor, sin ninguna biblioteca de serialización.
+
+## Por qué el almacenamiento lo monta solo el despachador
+
+El volumen `lote` (con `entrada/` y `salida/`) se monta únicamente en el despachador. Los trabajadores reciben la imagen en la petición y devuelven el resultado en la respuesta. Lo único que escriben es un directorio temporal propio, que se borra al responder.
+
+Eso es lo que permite replicarlos sin coordinación: no hay archivos compartidos que bloquear, ni dos réplicas escribiendo la misma salida, y no importa en qué nodo corra cada una. Pasar de 1 a 4 trabajadores en Compose, o a 3 réplicas en GKE, no cambia nada del despachador ni del volumen. En Kubernetes además evita necesitar un volumen `ReadWriteMany`, porque el PVC lo monta solo el Job del despachador.
