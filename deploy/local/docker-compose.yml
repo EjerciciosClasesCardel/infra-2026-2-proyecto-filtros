@@ -1,0 +1,88 @@
+services:
+  # Las réplicas reciben y devuelven imágenes por HTTP. Sus archivos
+  # temporales son privados, así que el servicio puede escalar sin montar datos.
+  trabajador:
+    build:
+      context: ../..
+      dockerfile: trabajador/Dockerfile
+    environment:
+      OMP_NUM_THREADS: "2"
+    # Flask debe responder y el motor debe poder procesar la imagen de prueba.
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - |
+          from urllib.request import urlopen
+
+          for ruta in ("/healthz", "/readyz"):
+              with urlopen("http://127.0.0.1:8000" + ruta, timeout=2) as respuesta:
+                  respuesta.read()
+      interval: 5s
+      timeout: 5s
+      start_period: 5s
+      retries: 10
+    networks:
+      - procesamiento
+
+  # Inicializa el volumen una vez y reusa el lote en el segundo escenario.
+  generador:
+    build:
+      context: ../..
+      dockerfile: trabajador/Dockerfile
+      target: builder
+    network_mode: none
+    volumes:
+      - datos:/datos
+    command:
+      - /bin/sh
+      - -ec
+      - |
+        mkdir -p /datos/entrada
+        # UID del appuser del despachador.
+        install -d -o 10001 /datos/salida /datos/mediciones
+        if [ -n "$$(find /datos/entrada -mindepth 1 -maxdepth 1 -print -quit)" ]; then
+          echo "Se conserva el lote existente en /datos/entrada."
+          exit 0
+        fi
+
+        temporal=$$(mktemp -d /datos/.entrada.XXXXXX)
+        trap 'rm -rf -- "$$temporal"' EXIT
+        for numero in $$(seq -w 1 64); do
+          ./generar "$$temporal/imagen-$$numero.ppm" 1024 1024
+        done
+        chmod 755 "$$temporal"
+        mv -T -- "$$temporal" /datos/entrada
+        echo "Se generaron 64 imágenes PPM de 1024x1024."
+
+  despachador:
+    build:
+      context: ../../despachador
+    working_dir: /datos
+    environment:
+      URL_TRABAJADOR: http://trabajador:8000
+      CONCURRENCIA: "8"
+      ENTORNO: local
+      # Registra la cantidad elegida en --scale trabajador=N.
+      TRABAJADORES: "${TRABAJADORES:-1}"
+      DIRECTORIO_DATOS: /datos
+    # Inicia el lote después de verificar el trabajador y preparar la entrada.
+    depends_on:
+      trabajador:
+        condition: service_healthy
+      generador:
+        condition: service_completed_successfully
+    # Durante el procesamiento, este servicio lee las PPM y guarda PGM y CSV.
+    volumes:
+      - datos:/datos
+    networks:
+      - procesamiento
+
+networks:
+  procesamiento:
+    # El nombre trabajador resuelve por DNS dentro de esta red.
+    driver: bridge
+
+volumes:
+  datos:
