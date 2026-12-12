@@ -7,9 +7,10 @@ despachador que reparte el lote entre varios trabajadores.
 
 | Nombre completo | Código | Correo institucional |
 |---|---|---|
-|  |  |  |
-|  |  |  |
-|  |  |  |
+| Sebastián Saenz Mejía | 2459528 | saenz.sebastian@correounivalle.edu.co |
+| Samuel Romero Martínez | 2459464 | samuel.romero@correounivalle.edu.co |
+| José Manuel Castaño Rojas | 2459522 | jose.castano.rojas@correounivalle.edu.co |
+| Miguel Ángel Uribe Pérez | 2459430 | miguel.uribe@correounivalle.edu.co |
 
 El informe está en [`docs/`](docs/).
 
@@ -28,10 +29,9 @@ deploy/nube/      los manifiestos del clúster
 docs/             el informe, en cuatro archivos más el índice
 ```
 
-De los filtros vienen resueltos la escala de grises y el desenfoque de caja de
-3x3, cada uno en su versión secuencial y en su versión paralela. El desenfoque
-gaussiano separable, Sobel y el histograma con Otsu están declarados en
-`motor/src/filtros.hpp` y sin implementar.
+El motor incluye escala de grises, desenfoque de caja 3x3, Gaussiano separable,
+Sobel, ecualización y Otsu, con versiones secuenciales y paralelas. También
+incluye la referencia Gaussiana directa de 5x5 (`gaussiano-directo`).
 
 ## Construir y correr el motor
 
@@ -48,7 +48,7 @@ El motor recibe la cadena de filtros separados por comas, la imagen de entrada
 y la de salida. Con `--secuencial` corre la versión de un hilo:
 
 ```console
-$ ./motor gris tests/datos/entrada.ppm /tmp/salida.pgm
+$ ./motor gris,gaussiano,sobel,otsu tests/datos/entrada.ppm /tmp/salida.pgm
 $ ./motor caja,caja tests/datos/entrada.ppm /tmp/suave.ppm --secuencial
 ```
 
@@ -56,36 +56,19 @@ La cadena del lote es `gris,gaussiano,sobel,otsu`: entra un PPM de color y
 sale un PGM binario. Cada filtro necesita cierto número de canales y entrega
 otro, así que el motor recorre la cadena llevando la cuenta y la rechaza antes
 de aplicar nada cuando un filtro no va a recibir lo que necesita. `gris` pide
-tres canales y devuelve uno; `sobel` y `otsu` piden uno; `caja` y `gaussiano`
-trabajan con cualquiera de los dos.
+tres canales y devuelve uno. `sobel`, `ecualizacion` y `otsu` trabajan con un
+canal. `caja`, `gaussiano` y `gaussiano-directo` admiten ambos formatos.
 
 ## Las pruebas
 
 ```console
 $ make pruebas
-Salida esperada, calculada aparte:
-  ok    gris sobre la imagen de prueba
-  ok    caja sobre la imagen de prueba
-Lectura y escritura:
-  ok    gris rechaza una imagen de un canal
-  ok    caja sobre un canal escribe P5
-Paralelo contra secuencial, imagen de 512x512:
-  ok    gris idéntico con uno y con varios hilos
-  ok    caja idéntico con uno y con varios hilos
-Filtro desconocido:
-  ok    la cadena con un filtro inexistente se rechaza
-Cadenas que no se pueden aplicar:
-  ok    sobel se rechaza antes de aplicar nada
-  ok    gris,gris se rechaza antes de aplicar nada
-  ok    otsu se rechaza antes de aplicar nada
-
-todas las pruebas pasaron
 ```
 
-Las salidas esperadas de `tests/datos/` se calcularon con una implementación
-aparte de las mismas definiciones, así que una prueba que pasa dice que las
-dos coinciden. Un filtro nuevo se prueba igual: su salida paralela tiene que
-ser idéntica byte a byte a la secuencial, y `comparar` es quien lo dice.
+La suite usa salidas calculadas aparte para comprobar bordes, redondeo e
+imágenes constantes. `comparar` verifica la igualdad byte a byte entre la
+versión secuencial y la paralela con 1 y 8 hilos para Gaussiano, Sobel,
+ecualización, Otsu y la cadena completa del lote.
 
 ## Medir
 
