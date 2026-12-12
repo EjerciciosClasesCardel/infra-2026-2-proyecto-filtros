@@ -1,0 +1,8 @@
+.venv
+.git
+**/__pycache__
+motor/motor
+motor/generar
+motor/comparar
+motor/arnes
+mediciones
