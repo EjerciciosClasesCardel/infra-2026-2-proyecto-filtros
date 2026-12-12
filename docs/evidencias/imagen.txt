@@ -1,0 +1,1 @@
+us-central1-docker.pkg.dev/infra-2026-2-proyecto-filtros/filtros/trabajador:f6e5c7d75e8eb693b774a0e0ba0d90417949f4a8

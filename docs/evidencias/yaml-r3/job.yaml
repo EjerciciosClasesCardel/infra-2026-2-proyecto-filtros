@@ -1,0 +1,94 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: despachador-gh-48865156481-2-r3
+  namespace: filtros
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 900
+  template:
+    metadata:
+      labels:
+        app: despachador
+    spec:
+      restartPolicy: Never
+      securityContext:
+        runAsUser: 10001
+        runAsGroup: 10001
+        runAsNonRoot: true
+        fsGroup: 10001
+
+      initContainers:
+        - name: preparar-permisos
+          image: us-central1-docker.pkg.dev/infra-2026-2-proyecto-filtros/filtros/despachador:f6e5c7d75e8eb693b774a0e0ba0d90417949f4a8
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            runAsUser: 0
+            runAsGroup: 0
+            runAsNonRoot: false
+            allowPrivilegeEscalation: false
+          command:
+            - sh
+            - -c
+            - |
+              mkdir -p /datos/entrada /datos/salida /datos/mediciones &&
+              chown -R 10001:10001 /datos &&
+              chmod -R u+rwX /datos &&
+              echo "Permisos configurados correctamente"
+          resources:
+            requests:
+              cpu: "50m"
+              memory: "32Mi"
+            limits:
+              cpu: "200m"
+              memory: "64Mi"
+          volumeMounts:
+            - name: lote
+              mountPath: /datos
+
+        - name: preparar-lote
+          image: us-central1-docker.pkg.dev/infra-2026-2-proyecto-filtros/filtros/despachador:f6e5c7d75e8eb693b774a0e0ba0d90417949f4a8
+          imagePullPolicy: IfNotPresent
+          command: ["python", "-u", "/app/preparar_lote.py"]
+          envFrom:
+            - configMapRef:
+                name: configuracion-filtros
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "64Mi"
+            limits:
+              cpu: "1"
+              memory: "128Mi"
+          volumeMounts:
+            - name: lote
+              mountPath: /datos
+      containers:
+        - name: despachador
+          image: us-central1-docker.pkg.dev/infra-2026-2-proyecto-filtros/filtros/despachador:f6e5c7d75e8eb693b774a0e0ba0d90417949f4a8
+          imagePullPolicy: IfNotPresent
+          command: ["sh", "-c", "python -u /app/app.py && cat /datos/mediciones/despachador-gh-48865156481-2-r3.csv"]
+          envFrom:
+            - configMapRef:
+                name: configuracion-filtros
+          env:
+            - name: ENTORNO
+              value: "gke"
+            - name: TRABAJADORES
+              value: "3"
+            - name: ARCHIVO_CSV
+              value: "/datos/mediciones/despachador-gh-48865156481-2-r3.csv"
+          resources:
+            requests:
+              cpu: "200m"
+              memory: "128Mi"
+            limits:
+              cpu: "1"
+              memory: "256Mi"
+          volumeMounts:
+            - name: lote
+              mountPath: /datos
+      volumes:
+        - name: lote
+          persistentVolumeClaim:
+            claimName: lote

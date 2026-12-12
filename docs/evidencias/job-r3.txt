@@ -1,0 +1,72 @@
+Imagenes encontradas: 64
+Concurrencia: 8
+Iniciando procesamiento...
+Procesada: imagen_03.ppm
+Procesada: imagen_07.ppm
+Procesada: imagen_08.ppm
+Procesada: imagen_02.ppm
+Procesada: imagen_04.ppm
+Procesada: imagen_01.ppm
+Procesada: imagen_06.ppm
+Procesada: imagen_12.ppm
+Procesada: imagen_13.ppm
+Procesada: imagen_09.ppm
+Procesada: imagen_05.ppm
+Procesada: imagen_11.ppm
+Procesada: imagen_15.ppm
+Procesada: imagen_10.ppm
+Procesada: imagen_14.ppm
+Procesada: imagen_17.ppm
+Procesada: imagen_16.ppm
+Procesada: imagen_21.ppm
+Procesada: imagen_19.ppm
+Procesada: imagen_18.ppm
+Procesada: imagen_23.ppm
+Procesada: imagen_22.ppm
+Procesada: imagen_20.ppm
+Procesada: imagen_24.ppm
+Procesada: imagen_25.ppm
+Procesada: imagen_27.ppm
+Procesada: imagen_26.ppm
+Procesada: imagen_33.ppm
+Procesada: imagen_35.ppm
+Procesada: imagen_28.ppm
+Procesada: imagen_30.ppm
+Procesada: imagen_36.ppm
+Procesada: imagen_29.ppm
+Procesada: imagen_31.ppm
+Procesada: imagen_32.ppm
+Procesada: imagen_39.ppm
+Procesada: imagen_34.ppm
+Procesada: imagen_37.ppm
+Procesada: imagen_38.ppm
+Procesada: imagen_42.ppm
+Procesada: imagen_44.ppm
+Procesada: imagen_40.ppm
+Procesada: imagen_41.ppm
+Procesada: imagen_43.ppm
+Procesada: imagen_45.ppm
+Procesada: imagen_48.ppm
+Procesada: imagen_49.ppm
+Procesada: imagen_46.ppm
+Procesada: imagen_52.ppm
+Procesada: imagen_54.ppm
+Procesada: imagen_47.ppm
+Procesada: imagen_56.ppm
+Procesada: imagen_50.ppm
+Procesada: imagen_51.ppm
+Procesada: imagen_53.ppm
+Procesada: imagen_55.ppm
+Procesada: imagen_59.ppm
+Procesada: imagen_60.ppm
+Procesada: imagen_57.ppm
+Procesada: imagen_58.ppm
+Procesada: imagen_61.ppm
+Procesada: imagen_62.ppm
+Procesada: imagen_64.ppm
+Procesada: imagen_63.ppm
+Imagenes procesadas: 64 de 64
+Tiempo total: 2.6739 segundos
+Throughput: 23.93 imagenes/segundo
+entorno,trabajadores,concurrencia,imagenes,segundos
+gke,3,8,64,2.6739

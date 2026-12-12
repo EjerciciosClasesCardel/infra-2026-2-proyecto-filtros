@@ -1,0 +1,4 @@
+NAME                          READY   STATUS    RESTARTS   AGE   IP           NODE                                         NOMINATED NODE   READINESS GATES
+trabajador-77c58ddf58-j2d66   1/1     Running   0          3s    10.60.0.19   gke-filtros-gke-default-pool-86be903e-9s6v   <none>           <none>
+trabajador-77c58ddf58-jkrkh   1/1     Running   0          3s    10.60.0.18   gke-filtros-gke-default-pool-86be903e-9s6v   <none>           <none>
+trabajador-77c58ddf58-t28tw   1/1     Running   0          47s   10.60.0.16   gke-filtros-gke-default-pool-86be903e-9s6v   <none>           <none>

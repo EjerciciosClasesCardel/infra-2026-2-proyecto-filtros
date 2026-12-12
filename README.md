@@ -25,14 +25,15 @@ trabajador/       capa HTTP sobre el motor
 despachador/      reparto del lote
 mediciones/       las tablas que alimentan el informe
 deploy/local/     el servicio completo con Docker Compose
-deploy/nube/      los manifiestos del clúster
+deploy/nube/      los manifiestos del clúster y scripts de GKE
+.github/workflows/  pruebas y despliegue automatizado
 docs/             el informe, en cuatro archivos más el índice
 ```
 
-De los filtros vienen resueltos la escala de grises y el desenfoque de caja de
-3x3, cada uno en su versión secuencial y en su versión paralela. El desenfoque
-gaussiano separable, Sobel y el histograma con Otsu están declarados en
-`motor/src/filtros.hpp` y sin implementar.
+El motor incluye la escala de grises, el desenfoque de caja de 3x3, el
+gaussiano separable, Sobel y el histograma con Otsu, con versiones secuenciales
+y paralelas. También contiene las variantes de gaussiano directo y de
+histograma compartido utilizadas en las comparaciones de rendimiento.
 
 ## Construir y correr el motor
 
@@ -154,3 +155,27 @@ make -C motor generar
 mkdir -p datos/entrada
 for i in $(seq -w 1 64); do motor/generar datos/entrada/imagen_$i.ppm 1024 1024; done
 ```
+
+
+En Windows se puede utilizar el generador incluido en la imagen del despachador, desde PowerShell:
+
+```powershell
+New-Item -ItemType Directory -Force datos/entrada, datos/salida, mediciones
+docker build -t despachador-proyecto:local -f despachador/Dockerfile .
+docker run --rm --user 0:0 --mount "type=bind,source=$($PWD.Path)/datos,target=/datos" --entrypoint sh despachador-proyecto:local -c 'for i in $(seq -w 1 64); do /usr/local/bin/generar /datos/entrada/imagen_$i.ppm 1024 1024 || exit 1; done'
+docker compose -f deploy/local/docker-compose.yml run --rm --build --no-deps --user 0:0 --entrypoint sh despachador -c "chown -R 10001:10001 /datos /mediciones && chmod -R u+rwX /datos /mediciones"
+```
+
+El ajuste de permisos permite que el despachador escriba como `appuser`. En Kubernetes el Job genera el lote automáticamente; no requiere estos comandos.
+
+## Despliegue de la fase 3
+
+Los manifiestos se encuentran en `deploy/nube/`. Para la comprobación local se utiliza Minikube y para el despliegue definitivo GKE con GitHub Actions. Las pruebas de los scripts se ejecutan desde la raíz del repositorio:
+
+```bash
+python -m unittest discover -s deploy/nube/scripts -p 'test_*.py' -v
+```
+
+La configuración de la red, las cuentas de servicio, el clúster privado con acceso DNS, el workflow, las mediciones de una y tres réplicas y el procedimiento de eliminación están en [`docs/03-despliegue.md`](docs/03-despliegue.md), secciones 9 a 14. Se requiere un proyecto de Google Cloud con crédito activo. El script `crear_cluster.sh` crea recursos facturables; `eliminar_cluster.sh` los elimina al terminar las mediciones.
+
+El análisis estático se realiza con SonarQube y PostgreSQL mediante `deploy/local/sonarqube.yml`, según la sección 12 del mismo documento.

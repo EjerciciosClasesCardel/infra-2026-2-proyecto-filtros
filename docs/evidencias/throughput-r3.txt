@@ -1,0 +1,1 @@
+GKE: 3 réplicas, 23.94 imágenes/s
