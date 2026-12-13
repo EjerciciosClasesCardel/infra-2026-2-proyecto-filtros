@@ -342,7 +342,7 @@ ese aplanamiento. La máquina presenta 6 núcleos físicos y 12 hilos, y WSL2
 añade una capa de planificación; estas cifras por sí solas no permiten
 atribuir el límite a un único recurso. Los valores $E>1$ a 2 y 4 hilos son
 resultados observados y no una afirmación de utilización superior al 100 %;
-reflejan la variabilidad de la medición y del entorno. La cadena obtiene
+el perfilado no permite atribuirles una causa específica. La cadena obtiene
 $S(8)=3{,}15$ y apenas mejora frente a 4 hilos ($S(4)=3{,}10$).
 
 ## Herramienta de perfilado: `/usr/bin/time -v`
@@ -350,7 +350,7 @@ $S(8)=3{,}15$ y apenas mejora frente a 4 hilos ($S(4)=3{,}10$).
 El enunciado permite `/usr/bin/time -v` como herramienta de perfilado. Se
 ejecutó sobre `arnes` con `gaussiano_base` y `gaussiano`, a un hilo y 20
 iteraciones; el arnés reportó la mediana de 19 corridas tras descartar la
-primera. La salida completa está en `mediciones/perf/time-v-gaussiano.txt`.
+primera. La salida registrada está en `mediciones/perf/time-v-gaussiano.txt`.
 
 | Versión | Hilos | Mediana del arnés [ms] | Tiempo de pared del arnés [s] | Máximo RSS [KiB] | Fallos menores | Fallos mayores |
 |---|---:|---:|---:|---:|---:|---:|
