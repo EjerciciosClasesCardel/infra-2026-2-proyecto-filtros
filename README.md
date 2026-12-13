@@ -14,6 +14,25 @@ despachador que reparte el lote entre varios trabajadores.
 
 El informe está en [`docs/`](docs/).
 
+## Cómo construir y correr el servicio en local
+
+El servicio completo se levanta con Docker Compose. Las instrucciones detalladas del motor en C++ están más abajo en este mismo documento.
+
+### Levantar con 1 trabajador
+```bash
+cd deploy/local
+docker compose up --build --scale trabajador=1
+```
+
+### Levantar con 4 trabajadores (para mediciones de throughput)
+```bash
+cd deploy/local
+docker compose up --build --scale trabajador=4
+```
+### Detener el servicio y limpiar
+```bash
+docker compose down -v
+```
 
 # Reparto de trabajo del proyecto
 

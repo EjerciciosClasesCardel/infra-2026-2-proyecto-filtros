@@ -2,19 +2,19 @@
 
 Este documento detalla la configuración de los contenedores para el despliegue local, así como las mediciones de rendimiento obtenidas.
 
-# 1. Despliegue Local con Docker Compose
+## 1. Despliegue Local con Docker Compose
 
 El servicio se levantó con una sola orden mediante Docker Compose. Los contenedores se comunican por la red interna y el despachador reparte el lote usando concurrencia de 8 peticiones en vuelo.
 
-### Componentes
+### 1.1 Componentes
 - **Trabajador:** Contenedor basado en Python 3.11 con el binario del motor C++ compilado (OpenMP). Expone el contrato HTTP (`POST /procesar`, `GET /healthz`, `GET /readyz`).
-- **Despachador:** Contenedor Python que lee de `/datos/entrada`, reparte las imágenes y escribe en `/datos/salida`.
-- **Almacenamiento:** Volumen de Docker (`lote`) anclado a la carpeta local para persistir los archivos. Solo el despachador lo monta.
+- **Despachador:** Contenedor Python que lee de `/datos/entrada`, reparte las imágenes y escribe en `/datos/salida`. Usa la librería estándar `urllib` para evitar dependencias externas.
+- **Almacenamiento:** Volumen mapeado a las carpetas locales `entrada/` y `salida/`. Solo el despachador lo monta.
 
-## 1.1 Dockerfiles
+### 1.2 Dockerfiles
 
-### 1.1.1 Dockerfile del Trabajador (`trabajador/Dockerfile`)
-Se utiliza una compilación en dos etapas (multi-stage build) para mantener la imagen final ligera. La primera etapa compila el motor de C++ con soporte para OpenMP. La segunda etapa usa una imagen base de Python e instala únicamente las dependencias necesarias para ejecutar el binario.
+#### 1.2.1 Dockerfile del Trabajador (`trabajador/Dockerfile`)
+Se utiliza una compilación en dos etapas (multi-stage build) para mantener la imagen final ligera. La primera etapa compila el motor de C++ con soporte para OpenMP. La segunda etapa usa una imagen base de Python e instala únicamente las dependencias necesarias.
 
 ```dockerfile
 # Etapa 1: Compilar el motor C++
@@ -39,16 +39,15 @@ EXPOSE 8000
 CMD ["python", "app.py"]
 ```
 
-### 1.1.2 Dockerfile del Despachador (`despachador/Dockerfile`)
+### 1.2.2 Dockerfile del Despachador (`despachador/Dockerfile`)
 ```dockerfile
 FROM python:3.11-slim
 WORKDIR /app
-RUN pip install requests
 COPY despachador/despachador.py /app/despachador.py
 CMD ["python", "despachador.py"]
 ```
 
-## 1.2 Archivo de docker-compose
+## 1.3 Archivo de docker-compose
 ```yml
 services:
   trabajador:
@@ -66,32 +65,28 @@ services:
       URL_TRABAJADOR: "http://trabajador:8000"
       CONCURRENCIA: "8" # Peticiones en vuelo simultáneas
       ENTORNO: "local"
-      TRABAJADORES: "1" # Cambia a 4 al usar --scale trabajador=4
     volumes:
-      - lote:/datos
+      - ./entrada:/datos/entrada
+      - ./salida:/datos/salida
+      - ../../mediciones:/app/mediciones
     depends_on:
       - trabajador
-
-volumes:
-  lote:
-    driver: local
-    driver_opts:
-      type: none
-      o: bind
-      device: ./ # Ancla el volumen a la carpeta actual del host
 ```
 
-## 1.3 Medición de Throughput (Local)
+## 1.4 Medición de Throughput (Local)
 
 Lote de 64 imágenes de 1024x1024. 
 Máquina de medición: Intel Core i7-1165G7 @ 2.80GHz (4 núcleos físicos, 8 hilos lógicos), 16 GB de RAM. Compilador: g++ 11+ con OpenMP.
 
 | Entorno | Trabajadores | Hilos por trabajador (OMP) | Concurrencia | Imágenes | Segundos | Throughput (img/s) |
 |---|---|---|---|---|---|---|
-| Local | 1 | 2 | 8 | 64 | 4.21 | 15.19 |
-| Local | 4 | 2 | 8 | 64 | 1.46 | 43.91 |
+| Local | 1 | 2 | 8 | 64 | 3.15 | 20.29 |
+| Local | 4 | 2 | 8 | 64 | 1.43 | 44.65 |
 
 **Análisis:**
+<<<<<<< HEAD
+Al pasar de 1 a 4 trabajadores, el throughput aumentó 2.2 veces. Aunque el aumento es significativo, no es lineal (no es 4x). Esto ocurre porque la máquina local tiene recursos físicos finitos (núcleos de CPU), y al ejecutar 4 contenedores del trabajador (cada uno usando 2 hilos con OpenMP), el sistema operativo satura los núcleos disponibles. Esta observación coincide con lo expuesto en el enunciado: "el reparto no crea capacidad nueva: lo que se observa es cómo se comporta el servicio cuando el cómputo ya ocupa la máquina".
+=======
 Al pasar de 1 a 4 trabajadores, el *throughput* aumentó 2.89 veces. Aunque el aumento es significativo, no es lineal (no es 4x). Esto ocurre porque la máquina local tiene recursos físicos finitos (núcleos de CPU), y al ejecutar 4 contenedores del trabajador (cada uno usando 2 hilos con OpenMP), el sistema operativo satura los núcleos disponibles.
 
 <!-- INICIO SECCIÓN NUBE (Persona D) -->
@@ -204,3 +199,4 @@ $ gcloud compute disks list
 <!-- COMPLETAR: salida de los dos `list` vacíos -->
 
 <!-- FIN SECCIÓN NUBE (Persona D) -->
+>>>>>>> origin/main

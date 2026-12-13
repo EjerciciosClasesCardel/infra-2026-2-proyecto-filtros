@@ -14,16 +14,9 @@ services:
       URL_TRABAJADOR: "http://trabajador:8000"
       CONCURRENCIA: "8"
       ENTORNO: "local"
-      TRABAJADORES: "1"
     volumes:
-      - lote:/datos
+      - ./entrada:/datos/entrada
+      - ./salida:/datos/salida
+      - ../../mediciones:/app/mediciones
     depends_on:
       - trabajador
-
-volumes:
-  lote:
-    driver: local
-    driver_opts:
-      type: none
-      o: bind
-      device: ./
