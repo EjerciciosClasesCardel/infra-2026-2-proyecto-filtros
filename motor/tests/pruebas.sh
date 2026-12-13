@@ -28,6 +28,31 @@ revisar "gris sobre la imagen de prueba" ./comparar "$trabajo/gris.pgm" tests/da
 ./motor caja tests/datos/entrada.ppm "$trabajo/caja.ppm"
 revisar "caja sobre la imagen de prueba" ./comparar "$trabajo/caja.ppm" tests/datos/caja.ppm
 
+# Las esperadas de los filtros nuevos las calculó tests/referencia.py, que
+# usa aritmética entera o exacta donde puede. Se revisan las dos versiones,
+# sobre la imagen de 4x3 (todo es borde) y sobre una de 33x17 con detalle.
+echo "Filtros nuevos contra la referencia:"
+for img in entrada detalle; do
+    for filtro in gaussiano sobel ecualizar otsu; do
+        for modo in paralelo secuencial; do
+            bandera=""
+            [ "$modo" = secuencial ] && bandera="--secuencial"
+            ./motor "gris,$filtro" "tests/datos/$img.ppm" "$trabajo/$img-$filtro-$modo.pgm" $bandera
+            revisar "$filtro $modo sobre $img" \
+                ./comparar "$trabajo/$img-$filtro-$modo.pgm" "tests/datos/$img-$filtro.pgm"
+        done
+    done
+    ./motor gris,gaussiano,sobel,otsu "tests/datos/$img.ppm" "$trabajo/$img-cadena.pgm"
+    revisar "cadena completa sobre $img" \
+        ./comparar "$trabajo/$img-cadena.pgm" "tests/datos/$img-cadena.pgm"
+    ./motor gaussiano "tests/datos/$img.ppm" "$trabajo/$img-gaussiano.ppm"
+    revisar "gaussiano sobre tres canales en $img" \
+        ./comparar "$trabajo/$img-gaussiano.ppm" "tests/datos/$img-gaussiano.ppm"
+    ./motor gaussiano5x5 "tests/datos/$img.ppm" "$trabajo/$img-g5.ppm"
+    revisar "gaussiano directo 5x5 igual al separable en $img" \
+        ./comparar "$trabajo/$img-g5.ppm" "tests/datos/$img-gaussiano.ppm"
+done
+
 echo "Lectura y escritura:"
 ./motor gris tests/datos/gris.pgm "$trabajo/vuelta.pgm" 2> "$trabajo/err.txt"
 if grep -q "tres canales" "$trabajo/err.txt"; then
@@ -40,13 +65,24 @@ fi
 revisar "caja sobre un canal escribe P5" bash -c \
     "head -c 2 '$trabajo/caja1.pgm' | grep -q P5"
 
-echo "Paralelo contra secuencial, imagen de 512x512:"
-./generar "$trabajo/grande.ppm" 512 512 > /dev/null
-for filtro in gris caja; do
-    ./motor "$filtro" "$trabajo/grande.ppm" "$trabajo/$filtro-par" 
-    ./motor "$filtro" "$trabajo/grande.ppm" "$trabajo/$filtro-sec" --secuencial
-    revisar "$filtro idéntico con uno y con varios hilos" \
-        ./comparar "$trabajo/$filtro-par" "$trabajo/$filtro-sec"
+# La imagen tiene un alto que no es múltiplo de 8, para que el reparto por
+# filas deje bandas de tamaño distinto entre los hilos.
+echo "Paralelo contra secuencial, imagen de 512x509, con 1 y con 8 hilos:"
+./generar "$trabajo/grande.ppm" 512 509 > /dev/null
+./motor gris "$trabajo/grande.ppm" "$trabajo/grande.pgm" --secuencial
+for filtro in gris caja gaussiano gaussiano_base gaussiano5x5 sobel ecualizar otsu cadena; do
+    entrada="$trabajo/grande.pgm"
+    cadena="$filtro"
+    case "$filtro" in
+        gris|caja) entrada="$trabajo/grande.ppm" ;;
+        cadena) entrada="$trabajo/grande.ppm"; cadena="gris,gaussiano,sobel,otsu" ;;
+    esac
+    ./motor "$cadena" "$entrada" "$trabajo/$filtro-sec" --secuencial
+    for hilos in 1 8; do
+        OMP_NUM_THREADS=$hilos ./motor "$cadena" "$entrada" "$trabajo/$filtro-par$hilos"
+        revisar "$filtro idéntico al secuencial con $hilos hilo(s)" \
+            ./comparar "$trabajo/$filtro-par$hilos" "$trabajo/$filtro-sec"
+    done
 done
 
 echo "Filtro desconocido:"
@@ -62,7 +98,7 @@ else
 fi
 
 echo "Cadenas que no se pueden aplicar:"
-for caso in "sobel:un canal" "gris,gris:tres canales" "otsu:un canal"; do
+for caso in "sobel:un canal" "gris,gris:tres canales" "otsu:un canal" "ecualizar:un canal"; do
     cadena="${caso%%:*}"
     espera="${caso##*:}"
     queja=$(./motor "$cadena" tests/datos/entrada.ppm "$trabajo/x" 2>&1 || true)
