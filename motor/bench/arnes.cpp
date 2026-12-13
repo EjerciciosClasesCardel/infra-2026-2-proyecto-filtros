@@ -12,20 +12,48 @@
 #include <algorithm>
 #include <cstdlib>
 #include <iostream>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
 namespace {
 
-Imagen aplicar(const std::string& filtro, const Imagen& entrada, bool secuencial) {
-    if (filtro == "gris") return secuencial ? gris_secuencial(entrada) : gris_paralelo(entrada);
-    if (filtro == "caja") return secuencial ? caja_secuencial(entrada) : caja_paralelo(entrada);
-    if (filtro == "gaussiano") {
-        return secuencial ? gaussiano_secuencial(entrada) : gaussiano_paralelo(entrada);
+// Los filtros nuevos se miden sobre la imagen en grises, que es lo que
+// reciben dentro de la cadena del lote. La conversión ocurre antes de
+// cronometrar.
+bool mide_sobre_grises(const std::string& filtro) {
+    return filtro != "gris" && filtro != "caja" && filtro != "cadena";
+}
+
+const char* const CADENA[] = {"gris", "gaussiano", "sobel", "otsu"};
+
+// Corre una vez lo que se mide y devuelve un número que depende del
+// resultado, para que el compilador no pueda eliminar la llamada.
+long long correr(const std::string& filtro, const Imagen& entrada, bool secuencial) {
+    if (filtro == "cadena") {
+        Imagen img = entrada;
+        for (const char* f : CADENA) img = aplicar_filtro(f, img, secuencial);
+        return static_cast<long long>(img.datos.size());
     }
-    if (filtro == "sobel") return secuencial ? sobel_secuencial(entrada) : sobel_paralelo(entrada);
-    if (filtro == "otsu") return secuencial ? otsu_secuencial(entrada) : otsu_paralelo(entrada);
-    throw std::runtime_error("filtro desconocido: " + filtro);
+    if (filtro == "histograma" || filtro == "histograma_privado" ||
+        filtro == "histograma_compartido") {
+        Histograma h;
+        if (filtro == "histograma_compartido") {
+            h = histograma_compartido(entrada);
+        } else if (filtro == "histograma_privado") {
+            h = histograma_privado(entrada);
+        } else {
+            h = secuencial ? histograma_secuencial(entrada) : histograma_privado(entrada);
+        }
+        long long total = 0;
+        for (long long c : h) total += c;
+        return total;
+    }
+    if (filtro == "barrido_otsu") {
+        static const Histograma h = histograma_secuencial(entrada);
+        return umbral_otsu(h, static_cast<long long>(entrada.datos.size())) + 1;
+    }
+    return static_cast<long long>(aplicar_filtro(filtro, entrada, secuencial).datos.size());
 }
 
 }  // namespace
@@ -57,18 +85,17 @@ int main(int argc, char** argv) {
     }
 
     try {
-        const Imagen entrada = leer(ruta);
+        Imagen entrada = leer(ruta);
+        if (mide_sobre_grises(filtro) && entrada.canales == 3) entrada = gris_secuencial(entrada);
         const int hilos = secuencial ? 1 : omp_get_max_threads();
         if (encabezado) std::cout << "filtro,hilos,repeticion,milisegundos\n";
 
         std::vector<double> medidas;
         for (int r = 1; r <= repeticiones; ++r) {
             const double inicio = omp_get_wtime();
-            const Imagen salida = aplicar(filtro, entrada, secuencial);
+            const long long resultado = correr(filtro, entrada, secuencial);
             const double ms = (omp_get_wtime() - inicio) * 1000.0;
-            // La imagen de salida se usa aquí para que el compilador no
-            // pueda eliminar la llamada al filtro.
-            if (salida.datos.empty()) throw std::runtime_error("el filtro devolvió una imagen vacía");
+            if (resultado == 0) throw std::runtime_error("el filtro devolvió un resultado vacío");
             medidas.push_back(ms);
             std::cout << filtro << "," << hilos << "," << r << "," << ms << "\n";
         }

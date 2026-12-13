@@ -10,8 +10,11 @@ if [ $# -lt 2 ]; then
     exit 2
 fi
 
-imagen="$1"
+imagen="$(realpath "$1")"
 shift
+# Los binarios y la carpeta de mediciones se buscan desde motor/, así que la
+# orden funciona desde cualquier directorio.
+cd "$(dirname "$0")/.."
 salida="../mediciones/motor.csv"
 repeticiones=5
 
