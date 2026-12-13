@@ -1,0 +1,27 @@
+Comando ejecutado:
+for f in gaussiano_base gaussiano; do
+  OMP_NUM_THREADS=1 /usr/bin/time -v ./arnes "$f" /tmp/medicion.ppm 20 >/dev/null 2>"/tmp/time-${f}.txt"
+  cat "/tmp/time-${f}.txt"
+done
+
+gaussiano_base con 1 hilo: mediana 243.884 ms sobre 19 corridas
+	Command being timed: "./arnes gaussiano_base /tmp/medicion.ppm 20"
+	User time (seconds): 3.74
+	System time (seconds): 1.51
+	Percent of CPU this job got: 99%
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 0:05.28
+	Maximum resident set size (kbytes): 168524
+	Major (requiring I/O) page faults: 2
+	Minor (reclaiming a frame) page faults: 680127
+	Exit status: 0
+
+gaussiano con 1 hilo: mediana 176.39 ms sobre 19 corridas
+	Command being timed: "./arnes gaussiano /tmp/medicion.ppm 20"
+	User time (seconds): 3.58
+	System time (seconds): 0.08
+	Percent of CPU this job got: 99%
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 0:03.68
+	Maximum resident set size (kbytes): 69588
+	Major (requiring I/O) page faults: 0
+	Minor (reclaiming a frame) page faults: 24826
+	Exit status: 0

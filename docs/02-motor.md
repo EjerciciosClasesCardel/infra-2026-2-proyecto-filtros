@@ -6,16 +6,18 @@ Todas las tablas de este archivo salen de la misma máquina:
 
 | | |
 |---|---|
-| Procesador | Intel Core i5-11400H (Tiger Lake-H), 2,70 GHz base |
+| Procesador | Intel Core 5 210H |
 | Núcleos | 6 físicos, 12 hilos (2 por núcleo) |
-| Cachés | L1d 48 KiB y L2 1,25 MiB por núcleo; L3 12 MiB compartida |
-| Memoria | 15 GiB |
-| Sistema | Linux 6.19 (Fedora 44) |
-| Compilador | g++ (GCC) 16.2.1, `-std=c++17 -O2 -Wall -Wextra -fopenmp` |
+| Cachés | L1d 48 KiB y L1i 32 KiB por núcleo; L2 1,25 MiB por núcleo; L3 12 MiB compartida |
+| Memoria | 16 GB físicos; WSL2 expuso 7,6 GiB a Ubuntu |
+| Sistema | Ubuntu sobre WSL2 (hipervisor Microsoft) |
+| Compilador | g++ (Ubuntu 15.2.0-16ubuntu1) 15.2.0, `-std=c++17 -O2 -Wall -Wextra -fopenmp` |
 
-Es un portátil. Con 8 hilos ya hay núcleos físicos ocupados por dos hilos
-(hyperthreading) y la frecuencia turbo baja cuando se cargan todos los
-núcleos. Las dos cosas aparecen en las tablas.
+Las mediciones se hicieron en el ASUS TUF Gaming F16, con el portátil conectado
+a la corriente y en modo turbo. Ubuntu corrió bajo WSL2: `lscpu` identificó
+virtualización completa y el hipervisor Microsoft. Se declara esa capa porque
+puede influir en la planificación y en los recursos visibles; las cifras no se
+presentan como mediciones de Linux nativo.
 
 ## Metodología
 
@@ -204,20 +206,17 @@ Versión privada (`histograma_privado`), que es la que usan `otsu` y `ecualizar`
 
 | $p$ | compartido $T(p)$ [ms] | $S(p)$ | privado $T(p)$ [ms] | $S(p)$ | $E(p)$ |
 |---:|---:|---:|---:|---:|---:|
-| 1 | 73.396 | 1.00 | 6.303 | 1.00 | 1.00 |
-| 2 | 47.071 | 1.56 | 3.204 | 1.97 | 0.98 |
-| 4 | 51.941 | 1.41 | 1.714 | 3.68 | 0.92 |
-| 8 | 65.245 | 1.12 | 1.440 | 4.38 | 0.55 |
+| 1 | 102.837 | 1.00 | 6.438 | 1.00 | 1.00 |
+| 2 | 62.410 | 1.65 | 3.588 | 1.79 | 0.90 |
+| 4 | 60.585 | 1.70 | 2.277 | 2.83 | 0.71 |
+| 8 | 90.387 | 1.14 | 2.197 | 2.93 | 0.37 |
 
-Con un solo hilo, la versión con `atomic` ya es 11,6 veces más lenta: cada
-incremento es una instrucción `lock add`, que no se puede reordenar ni
-combinar con las vecinas. Con más hilos empeora, de 47 ms con 2 hilos a 65 ms
-con 8. Los 256 contadores de 8 bytes ocupan 32 líneas de caché, y en una
-imagen real unos pocos niveles concentran la mayoría de los píxeles. Cada
-incremento obliga a llevar la línea del contador al núcleo que la escribe y a
-invalidarla en los demás. Los hilos pasan el tiempo esperando la línea. En la
-práctica el recorrido queda serializado. Con 8 hilos la versión privada es
-**45 veces** más rápida que la compartida.
+Con un solo hilo, la versión con `atomic` tarda unas 16 veces más que la
+privada. La compartida mejora hasta 4 hilos, pero a 8 sube de 60,6 a 90,4 ms.
+Los 256 contadores de 8 bytes ocupan 32 líneas de caché, y en una imagen real
+unos pocos niveles concentran la mayoría de los píxeles. Cada incremento obliga
+a llevar la línea del contador al núcleo que la escribe e invalidarla en los
+demás. Con 8 hilos, la versión privada es unas **41 veces** más rápida.
 
 **False sharing en los histogramas privados.** Si los histogramas privados
 fueran filas contiguas de un arreglo compartido `h[p][256]`, el final del de un
@@ -235,20 +234,20 @@ lo evita.
 ### Fracción secuencial: el barrido de Otsu
 
 El barrido de los 255 umbrales se deja secuencial. Medido aparte con el arnés
-(`barrido_otsu`), tarda en mediana $0{,}00086$ ms. El filtro `otsu` completo
-con un hilo tarda $15{,}89$ ms, así que la fracción secuencial es
+(`barrido_otsu`), tarda en mediana $0{,}00152$ ms. El filtro `otsu` completo
+con un hilo tarda $20{,}620$ ms, así que la fracción secuencial es
 
-$$f = \frac{0{,}00086}{15{,}89} \approx 5{,}4 \times 10^{-5}$$
+$$f = \frac{0{,}00152}{20{,}620} \approx 7{,}4 \times 10^{-5}$$
 
 y la Ley de Amdahl acota el speedup en
 
-$$S_{\max}(8) = \frac{1}{f + \frac{1 - f}{8}} \approx 7{,}997 \qquad S_{\max}(\infty) = \frac{1}{f} \approx 18\,500$$
+$$S_{\max}(8) = \frac{1}{f + \frac{1 - f}{8}} \approx 7{,}996 \qquad S_{\max}(\infty) = \frac{1}{f} \approx 13\,570$$
 
 Paralelizar el barrido no puede mejorar nada medible. Lo que limita a `otsu`
-con 8 hilos ($S = 3{,}86$) no es esa fracción sino el ancho de banda de
-memoria: el filtro hace casi nada por byte leído (un incremento, y después una
-búsqueda en tabla y una escritura). En la cadena completa, la única parte
-secuencial es también este barrido. Todo lo demás se reparte por filas.
+con 8 hilos ($S = 3{,}12$) no es esa fracción. El filtro hace poco trabajo por
+byte leído (un incremento, y después una búsqueda en tabla y una escritura).
+En la cadena completa, la única parte secuencial es también este barrido. Todo
+lo demás se reparte por filas.
 
 ## Gaussiano separable contra la forma directa de 5x5
 
@@ -256,15 +255,16 @@ Con un hilo, antes de hablar de paralelismo:
 
 | Forma | Multiplicaciones por píxel | $T(1)$ [ms] |
 |---|---:|---:|
-| Directa 5x5 (`gaussiano5x5`) | 25 | 534.1 |
-| Separable, dos pasadas (`gaussiano_base`) | 10 | 186.8 |
-| Separable, pasadas fusionadas (`gaussiano`) | 10 | 131.7 |
+| Directa 5x5 (`gaussiano5x5`) | 25 | 554.667 |
+| Separable, dos pasadas (`gaussiano_base`) | 10 | 223.401 |
+| Separable, pasadas fusionadas (`gaussiano`) | 10 | 182.149 |
 
-La separable de dos pasadas es **2,9 veces** más rápida que la directa con un
-solo núcleo, y la fusionada **4,1 veces**. Ninguna configuración de hilos de la
-directa alcanza a la separable fusionada: con 8 hilos la directa tarda
-147,9 ms, más que la separable con **un** hilo. La mejora algorítmica gana a
-los núcleos.
+Con un hilo, la separable fusionada es **3,0 veces** más rápida que la directa.
+Con 8 hilos, la directa tarda 129,282 ms y la separable fusionada 39,794 ms:
+la separable sigue siendo unas 3,2 veces más rápida con el mismo número de
+hilos. En estos resultados, la directa con 8 hilos sí supera a la separable
+fusionada con un hilo (129 frente a 182 ms), por lo que esa comparación no se
+generaliza entre distintos números de hilos.
 
 ## Tablas de T(p), S(p) y E(p)
 
@@ -274,46 +274,46 @@ los núcleos.
 
 | $p$ | $T(p)$ [ms] | $S(p)$ | $E(p)$ |
 |---:|---:|---:|---:|
-| 1 | 131.655 | 1.00 | 1.00 |
-| 2 | 76.320 | 1.73 | 0.86 |
-| 4 | 38.791 | 3.39 | 0.85 |
-| 8 | 36.438 | 3.61 | 0.45 |
+| 1 | 182.149 | 1.00 | 1.00 |
+| 2 | 74.033 | 2.46 | 1.23 |
+| 4 | 48.505 | 3.76 | 0.94 |
+| 8 | 39.794 | 4.58 | 0.57 |
 
 #### `sobel`
 
 | $p$ | $T(p)$ [ms] | $S(p)$ | $E(p)$ |
 |---:|---:|---:|---:|
-| 1 | 125.185 | 1.00 | 1.00 |
-| 2 | 58.182 | 2.15 | 1.08 |
-| 4 | 31.353 | 3.99 | 1.00 |
-| 8 | 33.922 | 3.69 | 0.46 |
+| 1 | 131.758 | 1.00 | 1.00 |
+| 2 | 61.187 | 2.15 | 1.08 |
+| 4 | 30.811 | 4.28 | 1.07 |
+| 8 | 33.340 | 3.95 | 0.49 |
 
 #### `otsu` (histograma privado + barrido + binarización)
 
 | $p$ | $T(p)$ [ms] | $S(p)$ | $E(p)$ |
 |---:|---:|---:|---:|
-| 1 | 15.891 | 1.00 | 1.00 |
-| 2 | 8.281 | 1.92 | 0.96 |
-| 4 | 4.839 | 3.28 | 0.82 |
-| 8 | 4.115 | 3.86 | 0.48 |
+| 1 | 20.620 | 1.00 | 1.00 |
+| 2 | 9.176 | 2.25 | 1.12 |
+| 4 | 8.307 | 2.48 | 0.62 |
+| 8 | 6.610 | 3.12 | 0.39 |
 
 #### `ecualizar`
 
 | $p$ | $T(p)$ [ms] | $S(p)$ | $E(p)$ |
 |---:|---:|---:|---:|
-| 1 | 16.720 | 1.00 | 1.00 |
-| 2 | 8.559 | 1.95 | 0.98 |
-| 4 | 5.021 | 3.33 | 0.83 |
-| 8 | 4.181 | 4.00 | 0.50 |
+| 1 | 18.831 | 1.00 | 1.00 |
+| 2 | 9.367 | 2.01 | 1.01 |
+| 4 | 5.673 | 3.32 | 0.83 |
+| 8 | 5.735 | 3.28 | 0.41 |
 
 #### Cadena completa `gris,gaussiano,sobel,otsu`
 
 | $p$ | $T(p)$ [ms] | $S(p)$ | $E(p)$ |
 |---:|---:|---:|---:|
-| 1 | 337.413 | 1.00 | 1.00 |
-| 2 | 196.049 | 1.72 | 0.86 |
-| 4 | 111.422 | 3.03 | 0.76 |
-| 8 | 113.251 | 2.98 | 0.37 |
+| 1 | 389.912 | 1.00 | 1.00 |
+| 2 | 201.456 | 1.94 | 0.97 |
+| 4 | 125.847 | 3.10 | 0.77 |
+| 8 | 123.734 | 3.15 | 0.39 |
 
 ### Gráfica de speedup
 
@@ -323,59 +323,46 @@ xychart-beta
     x-axis "hilos" [1, 2, 4, 8]
     y-axis "S(p)" 0 --> 8
     line [1, 2, 4, 8]
-    line [1.00, 1.73, 3.39, 3.61]
-    line [1.00, 2.15, 3.99, 3.69]
-    line [1.00, 1.92, 3.28, 3.86]
-    line [1.00, 1.72, 3.03, 2.98]
+    line [1.00, 2.46, 3.76, 4.58]
+    line [1.00, 2.15, 4.28, 3.95]
+    line [1.00, 2.25, 2.48, 3.12]
+    line [1.00, 1.94, 3.10, 3.15]
 ```
 
 Las líneas, en el orden en que están declaradas: ideal $S(p) = p$,
 `gaussiano`, `sobel`, `otsu` y `cadena` (Mermaid no dibuja leyenda en
 `xychart`).
 
-**Lectura.** Hasta 4 hilos todos escalan bien ($E \ge 0{,}76$; Sobel llega a
-$E = 1{,}0$, porque con 2 y 4 hilos suma la caché L2 de más núcleos). De 4 a 8
-la curva se aplana en todos ($E \approx 0{,}45$). La causa no es la parte
-secuencial: el barrido de Otsu es $5 \times 10^{-5}$ del tiempo. Las causas
-son tres:
+**Lectura.** A 4 hilos, `gaussiano`, Sobel y `ecualizar` alcanzan eficiencias
+de 0,83 o más; `otsu` y la cadena quedan en 0,62 y 0,77. A 8 hilos el
+speedup de Sobel baja de 4,28 a 3,95 y su tiempo sube de 30,811 a 33,340 ms;
+`gris` y `ecualizar` también tardan más a 8 que a 4 hilos. El barrido de Otsu
+solo representa $7{,}4 \times 10^{-5}$ del tiempo total, así que no explica
+ese aplanamiento. La máquina presenta 6 núcleos físicos y 12 hilos, y WSL2
+añade una capa de planificación; estas cifras por sí solas no permiten
+atribuir el límite a un único recurso. Los valores $E>1$ a 2 y 4 hilos son
+resultados observados y no una afirmación de utilización superior al 100 %;
+reflejan la variabilidad de la medición y del entorno. La cadena obtiene
+$S(8)=3{,}15$ y apenas mejora frente a 4 hilos ($S(4)=3{,}10$).
 
-1. La máquina tiene 6 núcleos físicos. Con 8 hilos, al menos dos núcleos
-   corren dos hilos cada uno y comparten sus unidades de cómputo y su L1/L2.
-2. Los filtros son de poca aritmética por byte. Con 4 núcleos leyendo y
-   escribiendo bandas de 16 MB, el ancho de banda a memoria principal ya está
-   cerca de su techo.
-3. El turbo del portátil baja la frecuencia cuando se cargan todos los núcleos.
+## Herramienta de perfilado: `/usr/bin/time -v`
 
-La cadena escala peor que cada filtro ($S(8) = 2{,}98$) porque cada etapa
-reserva su imagen de salida (16 MB) y la escribe entera. Entre etapas, los
-datos pasan por memoria principal.
+El enunciado permite `/usr/bin/time -v` como herramienta de perfilado. Se
+ejecutó sobre `arnes` con `gaussiano_base` y `gaussiano`, a un hilo y 20
+iteraciones; el arnés reportó la mediana de 19 corridas tras descartar la
+primera. La salida completa está en `mediciones/perf/time-v-gaussiano.txt`.
 
-## Herramienta de perfilado: `perf stat`
+| Versión | Hilos | Mediana del arnés [ms] | Tiempo de pared del arnés [s] | Máximo RSS [KiB] | Fallos menores | Fallos mayores |
+|---|---:|---:|---:|---:|---:|---:|
+| `gaussiano_base` (antes) | 1 | 243.884 | 5.28 | 168524 | 680127 | 2 |
+| `gaussiano` (después) | 1 | 176.390 | 3.68 | 69588 | 24826 | 0 |
 
-Se usó `perf stat` con los contadores de ciclos, instrucciones y fallos de
-caché, sobre el arnés con 20 repeticiones, antes y después de la optimización
-de localidad. La salida completa está en `mediciones/perf/`. Los contadores son
-de espacio de usuario (`:u`) porque el kernel tiene
-`perf_event_paranoid = 2`. Toda la corrida del arnés (lectura de la imagen,
-conversión a grises y 20 llamadas al filtro) entra en la cuenta, pero esa
-parte es igual en las dos versiones.
-
-| Versión | Hilos | Instrucciones | Ciclos | IPC | cache-references | cache-misses | LLC-load-misses | Mediana |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| `gaussiano_base` (antes) | 1 | 51,39 G | 12,98 G | 3,96 | 92,3 M | 28,0 M | 328,7 k | 179,8 ms |
-| `gaussiano` (después) | 1 | 51,28 G | 10,79 G | 4,75 | 11,4 M | 3,2 M | 18,7 k | 132,6 ms |
-| `gaussiano_base` (antes) | 8 | 51,79 G | 29,33 G | 1,77 | 92,1 M | 30,8 M | 419,4 k | 84,4 ms |
-| `gaussiano` (después) | 8 | 51,69 G | 20,61 G | 2,51 | 11,9 M | 3,6 M | 35,0 k | 36,2 ms |
-
-**Qué se concluye.** Las dos versiones ejecutan **las mismas instrucciones**
-(51,3 a 51,8 mil millones): la optimización no quita cálculo. Lo que cambia
-es la memoria: los fallos de caché bajan de 28 a 3,2 millones (8,8 veces menos)
-y los fallos del último nivel bajan 17 veces con un hilo. Con 8 hilos la
-versión de dos pasadas usa 29,3 mil millones de ciclos para el mismo trabajo:
-los hilos pasan una tercera parte del tiempo esperando la memoria (IPC 1,77).
-La fusionada sube a IPC 2,51. Esto explica la tabla de eficiencia: el
-gaussiano de dos pasadas escalaba mal porque estaba limitado por el ancho de
-banda de memoria, no por el cómputo.
+**Qué se concluye.** En esta corrida, el máximo RSS bajó 98 936 KiB (58,7 %)
+y los fallos menores de página bajaron 96,3 %. El tiempo de pared de la corrida
+completa también bajó de 5.28 a 3.68 s, mientras el arnés reportó medianas de
+243.884 y 176.390 ms. `time -v` no cuenta ciclos ni fallos de caché, por lo que
+no se afirma una reducción medida de esos eventos; la reducción de RSS es
+consistente con evitar el intermedio completo de 128 MB.
 
 ## Optimización de localidad
 
@@ -384,14 +371,14 @@ completas, `gaussiano_base`) era el filtro de mayor costo que peor escalaba:
 
 | $p$ | $T(p)$ [ms] | $S(p)$ | $E(p)$ |
 |---:|---:|---:|---:|
-| 1 | 186.841 | 1.00 | 1.00 |
-| 2 | 117.109 | 1.60 | 0.80 |
-| 4 | 87.090 | 2.15 | 0.54 |
-| 8 | 79.369 | 2.35 | 0.29 |
+| 1 | 223.401 | 1.00 | 1.00 |
+| 2 | 143.655 | 1.55 | 0.78 |
+| 4 | 108.220 | 2.06 | 0.52 |
+| 8 | 115.724 | 1.93 | 0.24 |
 
 (`otsu` tiene una eficiencia parecida con 8 hilos, pero tarda 4 ms. El
-gaussiano de dos pasadas era el filtro más caro de la cadena: 187 ms de los
-cerca de 390 ms que tardaba la cadena con un hilo antes de la optimización.)
+gaussiano de dos pasadas era el filtro más caro de la cadena: 223 ms de los
+cerca de 390 ms que tarda la cadena con un hilo en estas mediciones.)
 
 **Qué se cambió: las dos pasadas fusionadas con un anillo de cinco filas por
 hilo** (la segunda opción del enunciado). En la versión de dos pasadas, la
@@ -434,17 +421,14 @@ fusión elimina también la barrera entre las dos pasadas.
 
 | $p$ | Antes $T(p)$ [ms] | Después $T(p)$ [ms] | Mejora | $E(p)$ antes | $E(p)$ después |
 |---:|---:|---:|---:|---:|---:|
-| 1 | 186.8 | 131.7 | 1,42× | 1.00 | 1.00 |
-| 2 | 117.1 | 76.3 | 1,53× | 0.80 | 0.86 |
-| 4 | 87.1 | 38.8 | 2,25× | 0.54 | 0.85 |
-| 8 | 79.4 | 36.4 | 2,18× | 0.29 | 0.45 |
+| 1 | 223.401 | 182.149 | 1,23× | 1.00 | 1.00 |
+| 2 | 143.655 | 74.033 | 1,94× | 0.78 | 1.23 |
+| 4 | 108.220 | 48.505 | 2,23× | 0.52 | 0.94 |
+| 8 | 115.724 | 39.794 | 2,91× | 0.24 | 0.57 |
 
-La mejora crece con los hilos: con uno, la versión vieja ya perdía tiempo
-esperando la memoria. Con 4 y 8, los hilos competían por el mismo bus y la
-versión nueva casi no lo usa. La eficiencia con 4 hilos pasa de 0,54 a 0,85.
-El cambio en el acceso a memoria es el que mostró `perf`: de 28 a 3,2 millones
-de fallos de caché y de 328 mil a 19 mil fallos del último nivel, con las
-mismas instrucciones. La salida es idéntica a la de la versión secuencial
-(`gaussiano_base` y `gaussiano` pasan las dos la comparación byte a byte con
-1 y 8 hilos). `gaussiano_base` se conserva en el código solo para poder
-repetir esta medición.
+La mejora de tiempo crece con el número de hilos: de 1,23× con uno a 2,91×
+con ocho. La tabla de `time -v` también muestra una reducción de máximo RSS
+de 168524 a 69588 KiB. La eficiencia con 4 hilos pasa de 0,52 a 0,94. La
+salida es idéntica a la de la versión secuencial (`gaussiano_base` y
+`gaussiano` pasan las dos la comparación byte a byte con 1 y 8 hilos).
+`gaussiano_base` se conserva en el código para repetir esta medición.

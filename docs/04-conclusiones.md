@@ -3,36 +3,39 @@
 ## Lectura de las cifras
 
 **La mejora algorítmica y la de localidad pesan más que los núcleos.** Con un
-solo hilo, el gaussiano separable de dos pasadas (186,8 ms) es 2,9 veces más
-rápido que la forma directa de 5x5 (534,1 ms), y la versión con pasadas
-fusionadas (131,7 ms) 4,1 veces. Con 8 hilos, la directa tarda 147,9 ms: más
-que la separable fusionada con un solo hilo. Ocho núcleos no compensan haber
-escogido la forma ingenua del cálculo.
+hilo, el gaussiano separable fusionado (182,149 ms) es 3,0 veces más rápido
+que la forma directa de 5x5 (554,667 ms). Con 8 hilos, la directa tarda
+129,283 ms y la separable fusionada 39,794 ms: la separable sigue siendo 3,2
+veces más rápida a igual número de hilos. En estas mediciones, la directa con
+8 hilos sí supera a la separable con uno (129 frente a 182 ms).
 
-**La paralelización por filas funciona hasta los núcleos físicos.** Hasta 4
-hilos, todos los filtros nuevos tienen eficiencia de 0,82 o más, y Sobel llega
-a $S(4) = 3{,}99$. De 4 a 8 hilos la curva se aplana en todos ($E(8)$ entre
-0,45 y 0,50). Según `perf`, en ese tramo lo que limita es la memoria, no el
-cómputo. La máquina tiene 6 núcleos físicos, los filtros hacen pocas
-operaciones por byte, y con 8 hilos el bus a memoria y el hyperthreading ponen
-el techo. La parte secuencial de verdad, el barrido de Otsu, es
-$5{,}4 \times 10^{-5}$ del tiempo del filtro, así que por Amdahl el límite
-con 8 hilos sería 7,997. No es lo que frena.
+**La paralelización por filas ayuda hasta 4 hilos, pero no todos los filtros
+escalan igual.** A 4 hilos, la eficiencia de `gaussiano`, Sobel y
+`ecualizar` es 0,94, 1,07 y 0,83; `otsu` queda en 0,62 y la cadena en 0,77.
+De 4 a 8 hilos, Sobel baja de $S=4{,}28$ a $S=3{,}95$ y su tiempo sube de
+30,811 a 33,340 ms; `gris` y `ecualizar` también se ralentizan. El barrido
+secuencial de Otsu representa $7{,}4 \times 10^{-5}$ del tiempo total, así
+que no explica ese aplanamiento. La máquina tiene 6 núcleos físicos y 12
+hilos lógicos, y las mediciones se hicieron en Ubuntu sobre WSL2; no se puede
+atribuir el límite a un único recurso a partir de estos resultados.
 
 **La reducción es donde la paralelización ingenua falla.** El histograma con
-un arreglo compartido y `atomic` es 11,6 veces más lento que el privado con
-un hilo, y en vez de mejorar empeora al agregar hilos (47 → 65 ms de 2 a 8).
-Con histogramas privados en la pila de cada hilo y una suma final de 256
-enteros escala hasta $S(8) = 4{,}38$, y con 8 hilos es 45 veces más rápido que
-el compartido. Como la suma es entera, el resultado es idéntico para
-cualquier número de hilos.
+un arreglo compartido y `atomic` tarda 16,0 veces más que el privado con un
+hilo. La versión compartida mejora hasta 4 hilos, pero a 8 sube de 60,6 a
+90,4 ms. Con histogramas privados en la pila de cada hilo y una suma final de
+256 enteros, el speedup llega a $S(8)=2{,}93$; a 8 hilos es 41,1 veces más
+rápido que el compartido. Como la suma es entera, el resultado es idéntico
+para cualquier número de hilos.
 
-**La optimización de localidad explica la tabla de eficiencia.** Fusionar las
-dos pasadas del gaussiano con un anillo de cinco filas por hilo dejó **las
-mismas instrucciones** y bajó los fallos de caché de 28 a 3,2 millones. El
-tiempo con 8 hilos pasó de 79,4 a 36,4 ms (2,2 veces) y la eficiencia con 4
-hilos de 0,54 a 0,85. El gaussiano escalaba mal porque movía 256 MB de un
-intermedio que no cabía en ninguna caché, no por falta de trabajo paralelo.
+**La optimización de localidad reduce tiempo y memoria residente.** Fusionar
+las dos pasadas del gaussiano con un anillo de cinco filas por hilo mejoró el
+tiempo de 223,401 a 182,149 ms con un hilo, y de 115,724 a 39,794 ms con 8
+hilos. Con 4 hilos, la eficiencia pasó de 0,52 a 0,94. En la corrida de
+`/usr/bin/time -v`, el máximo RSS bajó de 168524 a 69588 KiB (58,7 % menos) y
+los fallos menores de página de 680127 a 24826. El perfilador no midió
+instrucciones ni fallos de caché, así que no se atribuye a esos eventos lo que
+no se contó. La reducción de RSS es consistente con evitar el intermedio
+completo de 128 MB.
 
 **Más réplicas o más hilos.** En local, pasar de 1 a 4 trabajadores de 2 hilos
 subió el throughput de 60,3 a 117,7 imágenes/s (1,95 veces, no 4). La
@@ -67,9 +70,10 @@ máquina (su caché y su ancho de banda), como en GKE con una réplica por nodo.
 
 ## Límites encontrados
 
-- **La máquina de medición es un portátil.** El turbo y la temperatura hacen
-  variar las cifras entre corridas, y con 8 hilos ya hay núcleos con dos hilos.
-  La mediana de cuatro corridas atenúa el ruido, pero no lo elimina.
+- **La medición se hizo en WSL2.** El hipervisor Microsoft y los 7,6 GiB que
+  WSL2 expuso (frente a 16 GB físicos) forman parte del entorno medido. La
+  planificación de la VM y la carga del equipo pueden variar entre corridas;
+  la mediana de cuatro corridas atenúa el ruido, pero no lo elimina.
 - **El lote del servicio es corto.** 64 imágenes de 1024x1024 se procesan en
   0,5 a 1 s, así que el arranque de las conexiones y la generación del primer
   archivo pesan en la cifra. Un lote más grande mediría mejor el régimen
@@ -80,15 +84,16 @@ máquina (su caché y su ancho de banda), como en GKE con una réplica por nodo.
   no es despreciable. Mantener el motor vivo y pasarle las imágenes por una
   tubería lo quitaría, pero el enunciado permite el diseño simple y lo
   escogimos por eso.
-- **`perf` solo de usuario.** Con `perf_event_paranoid = 2` los contadores son
-  de espacio de usuario. Alcanzan para la discusión de localidad, que ocurre
-  toda en el código del motor.
+- **Límite del perfilado.** Se usó `/usr/bin/time -v`, que es una de las
+  herramientas aceptadas por el enunciado y reporta tiempo, uso de CPU,
+  memoria residente y fallos de página, pero no ciclos ni fallos de caché. En
+  WSL2, `perf stat` no encontró eventos de hardware compatibles.
 
 ## Qué haríamos distinto con más tiempo
 
-- Medir en una máquina de escritorio o en un nodo de la nube con frecuencia
-  fija, y con más repeticiones, para separar mejor el efecto del
-  hyperthreading del de la memoria.
+- Repetir las mediciones en Linux nativo y compararlas con WSL2, para
+  cuantificar el efecto de la virtualización y separar mejor sus variaciones
+  del comportamiento del motor.
 - Fusionar también las etapas de la cadena por bandas de filas (gris,
   gaussiano y Sobel sobre la misma banda, mientras está en caché), en vez de
   escribir una imagen completa de 16 MB entre etapa y etapa. Es la misma idea
