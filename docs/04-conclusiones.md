@@ -7,7 +7,11 @@ Este archivo lee las cifras medidas, deja constancia de lo que se intentó y no 
 ### 1.1 El motor
 
 <!-- INICIO:cifras -->
-_Pendiente de correr `python3 motor/bench/resumen.py --actualizar docs/04-conclusiones.md`._
+- **Cadena completa:** $S(4) = 2.52$ y $S(8) = 2.98$; eficiencias $E(4) = 0.63$ y $E(8) = 0.37$. Pasar de 4 a 8 hilos cambió el tiempo por un factor de 1.18 (un factor de 2 sería escalado perfecto, y esta máquina solo tiene 4 núcleos físicos).
+- **Mejor y peor escalado con 8 hilos:** `sobel` con $E(8) = 0.49$ y `gaussiano` con $E(8) = 0.28$.
+- **Separable contra directo 5x5**, con un hilo: 2.07 veces más rápido (10 multiplicaciones por píxel contra 25).
+- **Optimización de localidad (gaussiano por bloques):** mejora de 1.49× con 1 hilo y de 2.55× con 8; eficiencia con 8 hilos de 0.28 a 0.48.
+- **Histograma con 8 hilos:** el acumulador compartido es 58.8 veces más lento que los histogramas privados.
 <!-- FIN:cifras -->
 
 Lo que estas cifras dicen, en orden de importancia:

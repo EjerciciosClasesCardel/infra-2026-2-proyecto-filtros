@@ -1,0 +1,101 @@
+bash tests/pruebas.sh
+Salida esperada, calculada aparte:
+  ok    gris sobre la imagen de prueba
+  ok    caja sobre la imagen de prueba
+Lectura y escritura:
+  ok    gris rechaza una imagen de un canal
+  ok    caja sobre un canal escribe P5
+Paralelo contra secuencial, imagen de 512x512:
+  ok    gris idéntico con uno y con varios hilos
+  ok    caja idéntico con uno y con varios hilos
+Filtros nuevos contra la referencia independiente (tests/referencia.py):
+  ok    gaussiano sobre una imagen de color
+  ok    sobel
+  ok    ecualizar
+  ok    otsu
+  ok    cadena gris,gaussiano,sobel,otsu
+Paralelo idéntico al secuencial, 1 y 8 hilos, imagen de 512x512:
+  ok    gaussiano con 1 hilo(s)
+  ok    gaussiano_directo con 1 hilo(s)
+  ok    gaussiano_bloques con 1 hilo(s)
+  ok    sobel con 1 hilo(s)
+  ok    ecualizar con 1 hilo(s)
+  ok    otsu con 1 hilo(s)
+  ok    cadena completa con 1 hilo(s)
+  ok    gaussiano con 8 hilo(s)
+  ok    gaussiano_directo con 8 hilo(s)
+  ok    gaussiano_bloques con 8 hilo(s)
+  ok    sobel con 8 hilo(s)
+  ok    ecualizar con 8 hilo(s)
+  ok    otsu con 8 hilo(s)
+  ok    cadena completa con 8 hilo(s)
+Formas del gaussiano que tienen que coincidir:
+  ok    directo 5x5 igual a separable (512x512)
+  ok    por bloques igual a separable (512x512)
+Tamaños que no dividen el reparto ni el bloque, 8 hilos:
+  ok    gaussiano en 257x131
+  ok    gaussiano_bloques en 257x131
+  ok    gaussiano_directo en 257x131
+  ok    sobel en 257x131
+  ok    ecualizar en 257x131
+  ok    otsu en 257x131
+  ok    gaussiano_bloques igual a separable en 257x131
+  ok    cadena completa en 257x131
+  ok    gaussiano en 1x1
+  ok    gaussiano_bloques en 1x1
+  ok    gaussiano_directo en 1x1
+  ok    sobel en 1x1
+  ok    ecualizar en 1x1
+  ok    otsu en 1x1
+  ok    gaussiano_bloques igual a separable en 1x1
+  ok    cadena completa en 1x1
+  ok    gaussiano en 2x3
+  ok    gaussiano_bloques en 2x3
+  ok    gaussiano_directo en 2x3
+  ok    sobel en 2x3
+  ok    ecualizar en 2x3
+  ok    otsu en 2x3
+  ok    gaussiano_bloques igual a separable en 2x3
+  ok    cadena completa en 2x3
+  ok    gaussiano en 40x1
+  ok    gaussiano_bloques en 40x1
+  ok    gaussiano_directo en 40x1
+  ok    sobel en 40x1
+  ok    ecualizar en 40x1
+  ok    otsu en 40x1
+  ok    gaussiano_bloques igual a separable en 40x1
+  ok    cadena completa en 40x1
+  ok    gaussiano en 1x40
+  ok    gaussiano_bloques en 1x40
+  ok    gaussiano_directo en 1x40
+  ok    sobel en 1x40
+  ok    ecualizar en 1x40
+  ok    otsu en 1x40
+  ok    gaussiano_bloques igual a separable en 1x40
+  ok    cadena completa en 1x40
+  ok    gaussiano en 17x5
+  ok    gaussiano_bloques en 17x5
+  ok    gaussiano_directo en 17x5
+  ok    sobel en 17x5
+  ok    ecualizar en 17x5
+  ok    otsu en 17x5
+  ok    gaussiano_bloques igual a separable en 17x5
+  ok    cadena completa en 17x5
+  ok    gaussiano en 64x16
+  ok    gaussiano_bloques en 64x16
+  ok    gaussiano_directo en 64x16
+  ok    sobel en 64x16
+  ok    ecualizar en 64x16
+  ok    otsu en 64x16
+  ok    gaussiano_bloques igual a separable en 64x16
+  ok    cadena completa en 64x16
+Reducciones (histograma, ecualización, Otsu):
+  ok    pruebas_reducciones
+Filtro desconocido:
+  ok    la cadena con un filtro inexistente se rechaza
+Cadenas que no se pueden aplicar:
+  ok    sobel se rechaza antes de aplicar nada
+  ok    gris,gris se rechaza antes de aplicar nada
+  ok    otsu se rechaza antes de aplicar nada
+
+todas las pruebas pasaron

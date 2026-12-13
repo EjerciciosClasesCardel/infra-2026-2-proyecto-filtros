@@ -1,0 +1,11 @@
+CPU(s):                                  12
+Model name:                              12th Gen Intel(R) Core(TM) i5-12450H
+Thread(s) per core:                      2
+Core(s) per socket:                      6
+Socket(s):                               1
+L1d cache:                               288 KiB (6 instances)
+L2 cache:                                7.5 MiB (6 instances)
+L3 cache:                                12 MiB (1 instance)
+MemTotal:        7963280 kB
+g++ (GCC) 14.4.0
+Linux 6.18.33.2-microsoft-standard-WSL2

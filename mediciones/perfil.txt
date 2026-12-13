@@ -1,0 +1,30 @@
+=== gaussiano (2048x2048, 1 hilo) ===
+I   refs:      1,192,225,295
+I1  misses:            2,879
+LLi misses:            2,744
+I1  miss rate:          0.00%
+LLi miss rate:          0.00%
+D   refs:        224,875,915  (193,608,360 rd + 31,267,555 wr)
+D1  misses:        4,475,255  (  2,964,841 rd +  1,510,414 wr)
+LLd misses:        2,345,373  (    860,729 rd +  1,484,644 wr)
+D1  miss rate:           2.0% (        1.5%   +        4.8%  )
+LLd miss rate:           1.0% (        0.4%   +        4.7%  )
+LL refs:           4,478,134  (  2,967,720 rd +  1,510,414 wr)
+LL misses:         2,348,117  (    863,473 rd +  1,484,644 wr)
+LL miss rate:            0.2% (        0.1%   +        4.7%  )
+
+=== gaussiano_bloques (2048x2048, 1 hilo) ===
+I   refs:      1,050,319,373
+I1  misses:            2,904
+LLi misses:            2,768
+I1  miss rate:          0.00%
+LLi miss rate:          0.00%
+D   refs:        205,316,431  (174,757,444 rd + 30,558,987 wr)
+D1  misses:        4,108,392  (  2,985,682 rd +  1,122,710 wr)
+LLd misses:          731,950  (    313,351 rd +    418,599 wr)
+D1  miss rate:           2.0% (        1.7%   +        3.7%  )
+LLd miss rate:           0.4% (        0.2%   +        1.4%  )
+LL refs:           4,111,296  (  2,988,586 rd +  1,122,710 wr)
+LL misses:           734,718  (    316,119 rd +    418,599 wr)
+LL miss rate:            0.1% (        0.0%   +        1.4%  )
+
