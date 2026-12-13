@@ -9,7 +9,7 @@ despachador que reparte el lote entre varios trabajadores.
 |---|---|---|
 | Juan Sebastian Perez | 2459371 | juan.sebastian.perez@correounivalle.edu.co|
 | Santiago Vasquez Valencia | 202611028 | santiago.vasquez.valencia@correounivalle.edu.co |
-|  |  |  |
+| **[TU NOMBRE COMPLETO]** | **[TU CÓDIGO]** | **[TU CORREO]** |
 
 El informe está en [`docs/`](docs/).
 
@@ -28,10 +28,61 @@ deploy/nube/      los manifiestos del clúster
 docs/             el informe, en cuatro archivos más el índice
 ```
 
-De los filtros vienen resueltos la escala de grises y el desenfoque de caja de
-3x3, cada uno en su versión secuencial y en su versión paralela. El desenfoque
-gaussiano separable, Sobel y el histograma con Otsu están declarados en
-`motor/src/filtros.hpp` y sin implementar.
+El motor implementa escala de grises, desenfoque de caja 3x3, desenfoque
+gaussiano separable 5x5, Sobel, histograma, ecualización y umbral de Otsu, cada
+uno en versión secuencial y paralela con OpenMP.
+
+## Correr el servicio completo
+
+Requiere Docker con Compose v2. Desde la raíz del repositorio, una sola orden
+construye las imágenes, genera el lote de 16 imágenes, levanta cuatro
+trabajadores y corre el despachador:
+
+```console
+$ docker compose -f deploy/local/docker-compose.yml up --build --scale trabajador=4
+...
+despachador  | ... RESULTADO entorno=local trabajadores=4 concurrencia=4 imagenes=16 segundos=... throughput=... img/s
+$ docker compose -f deploy/local/docker-compose.yml down
+```
+
+Medir el throughput con 1 y 4 trabajadores y agregar las filas a
+`mediciones/servicio.csv`:
+
+```console
+$ bash deploy/local/medir.sh
+```
+
+Probar un trabajador a mano:
+
+```console
+$ docker compose -f deploy/local/docker-compose.yml --profile manual up -d --build trabajador-manual
+$ curl -s -D - -o salida.pgm --data-binary @motor/tests/datos/entrada.ppm \
+    "localhost:8080/procesar?filtros=gris,gaussiano,sobel,otsu"
+$ curl -s localhost:8080/healthz localhost:8080/readyz
+```
+
+Sin Docker, el trabajador y el despachador corren con Python 3.12 y el motor
+compilado:
+
+```console
+$ make -C motor motor generar
+$ MOTOR=motor/motor GENERAR=motor/generar PUERTO=8080 python3 trabajador/app.py &
+$ DESTINO=/tmp/lote/entrada GENERAR=motor/generar sh trabajador/generar_lote.sh
+$ ENTRADA=/tmp/lote/entrada SALIDA=/tmp/lote/salida TRABAJADORES=http://localhost:8080 \
+    python3 despachador/despachador.py
+```
+
+## Desplegar en AWS (EKS)
+
+El despliegue en la nube se hace solo por GitHub Actions, con los manifiestos de
+`deploy/nube/`. La preparación de la cuenta (rol de IAM con OIDC de GitHub,
+secretos y variables) está en
+[`docs/03-despliegue.md`](docs/03-despliegue.md#preparación-de-la-cuenta-una-sola-vez).
+Después, desde la pestaña Actions:
+
+1. **Clúster EKS** con `accion=crear`.
+2. **Despliegue EKS** con `replicas=3` y luego con `replicas=1`.
+3. **Clúster EKS** con `accion=eliminar`, que deja la evidencia del apagado.
 
 ## Construir y correr el motor
 
