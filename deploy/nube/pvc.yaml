@@ -1,0 +1,17 @@
+# Disco del lote: lo escribe el initContainer del Job y lo lee y completa el
+# despachador. Los trabajadores no lo montan: las imágenes les llegan en el
+# cuerpo de la petición. ReadWriteOnce basta porque solo un pod lo usa.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: lote
+  labels:
+    app.kubernetes.io/part-of: filtros
+spec:
+  accessModes:
+    - ReadWriteOnce
+  # Volumen EBS gp3, definido en storageclass-gp3.yaml.
+  storageClassName: gp3
+  resources:
+    requests:
+      storage: 5Gi

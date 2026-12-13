@@ -1,5 +1,5 @@
 # Procesamiento de imágenes por lotes
-
+ 
 Motor de filtros en C++ con OpenMP, un trabajador que lo expone por HTTP y un
 despachador que reparte el lote entre varios trabajadores.
 
@@ -7,9 +7,9 @@ despachador que reparte el lote entre varios trabajadores.
 
 | Nombre completo | Código | Correo institucional |
 |---|---|---|
-|  |  |  |
-|  |  |  |
-|  |  |  |
+| Juan Sebastian Perez | 2459371 | juan.sebastian.perez@correounivalle.edu.co|
+| Santiago Vasquez Valencia | 202611028 | santiago.vasquez.valencia@correounivalle.edu.co |
+| Migul Angel Sanclemente  | 202459488 | miguel.sanclemente@correounivalle.edu.co |
 
 El informe está en [`docs/`](docs/).
 

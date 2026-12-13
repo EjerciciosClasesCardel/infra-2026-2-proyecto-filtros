@@ -1,0 +1,4 @@
+# El trabajador usa solo la biblioteca estándar de Python 3.12:
+# http.server para el servidor y subprocess para correr el motor.
+# El archivo se deja para que la imagen siga la convención de instalar
+# dependencias con pip aunque la lista esté vacía.

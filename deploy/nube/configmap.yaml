@@ -1,0 +1,32 @@
+# Configuración común del trabajador y del despachador. El flujo deploy.yml
+# reemplaza NUM_TRABAJADORES y CONCURRENCIA según el número de réplicas que
+# se pida al lanzarlo; lo demás se cambia aquí y se versiona.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: filtros-config
+  labels:
+    app.kubernetes.io/part-of: filtros
+data:
+  # Trabajador
+  PUERTO: "8080"
+  # Igual al límite de CPU del contenedor: os.sched_getaffinity dentro de un
+  # pod ve todos los núcleos del nodo, no el límite.
+  HILOS: "2"
+  MAX_CONCURRENTES: "1"
+  # Despachador
+  TRABAJADORES: "http://trabajador:8080"
+  # El Service ClusterIP tiene una sola dirección y kube-proxy reparte las
+  # conexiones; el despachador no resuelve direcciones por su cuenta.
+  RESOLVER_IPS: "0"
+  FILTROS: "gris,gaussiano,sobel,otsu"
+  ENTRADA: "/datos/entrada"
+  SALIDA: "/datos/salida"
+  ENTORNO: "nube"
+  NUM_TRABAJADORES: "3"
+  CONCURRENCIA: "6"
+  # Lote (initContainer del Job)
+  DESTINO: "/datos/entrada"
+  LOTE_N: "16"
+  LOTE_ANCHO: "2048"
+  LOTE_ALTO: "2048"

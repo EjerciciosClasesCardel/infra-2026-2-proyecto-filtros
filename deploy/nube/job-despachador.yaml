@@ -1,0 +1,64 @@
+# Una corrida del lote. El initContainer escribe las imágenes de entrada en el
+# PVC con el generador del motor; luego el despachador las reparte entre los
+# trabajadores a través del Service y deja la salida en el mismo PVC.
+# deploy.yml borra el Job anterior antes de aplicar este (un Job no se puede
+# modificar) y lee la línea RESULTADO del log.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: despachador
+  labels:
+    app.kubernetes.io/name: despachador
+    app.kubernetes.io/part-of: filtros
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 1800
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: despachador
+        app.kubernetes.io/part-of: filtros
+    spec:
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        # El disco se monta con este grupo, así que el usuario 10001 escribe.
+        fsGroup: 10001
+      initContainers:
+        - name: generador
+          image: IMAGEN_TRABAJADOR
+          command: ["sh", "/app/generar_lote.sh"]
+          envFrom:
+            - configMapRef:
+                name: filtros-config
+          resources:
+            requests:
+              cpu: 250m
+              memory: 128Mi
+            limits:
+              cpu: "1"
+              memory: 256Mi
+          volumeMounts:
+            - name: lote
+              mountPath: /datos
+      containers:
+        - name: despachador
+          image: IMAGEN_DESPACHADOR
+          envFrom:
+            - configMapRef:
+                name: filtros-config
+          resources:
+            requests:
+              cpu: 250m
+              memory: 256Mi
+            limits:
+              cpu: "1"
+              memory: 512Mi
+          volumeMounts:
+            - name: lote
+              mountPath: /datos
+      volumes:
+        - name: lote
+          persistentVolumeClaim:
+            claimName: lote

@@ -1,0 +1,2 @@
+# El despachador usa solo la biblioteca estándar de Python 3.12:
+# urllib para las peticiones y concurrent.futures para la concurrencia.

@@ -1,0 +1,46 @@
+# Definición del clúster de EKS. La lee eksctl desde .github/workflows/cluster.yml;
+# NOMBRE_CLUSTER y REGION_AWS los reemplaza el flujo con las variables
+# EKS_CLUSTER y AWS_REGION del repositorio. No se aplica a mano.
+#
+# eksctl crea con CloudFormation la VPC (subredes públicas y privadas y un NAT),
+# el plano de control, el grupo de nodos y los roles de IAM que necesitan.
+apiVersion: eksctl.io/v1alpha5
+kind: ClusterConfig
+
+metadata:
+  name: NOMBRE_CLUSTER
+  region: REGION_AWS
+  # Sin "version": eksctl usa la versión por defecto de EKS, que siempre está
+  # en soporte estándar. Una versión vieja pasa a soporte extendido, que cuesta
+  # seis veces más por hora.
+  tags:
+    proyecto: filtros
+
+# Proveedor OIDC del clúster, para que el controlador de discos EBS tenga su
+# propio rol de IAM (IRSA) en vez de usar el de los nodos.
+iam:
+  withOIDC: true
+
+# vpc-cni, coredns y kube-proxy se instalan solos. El controlador de EBS no:
+# sin él, el PVC del lote se queda en Pending.
+addons:
+  - name: aws-ebs-csi-driver
+    wellKnownPolicies:
+      ebsCSIController: true
+
+managedNodeGroups:
+  - name: trabajo
+    # 4 vCPU y 16 GiB, CPU sin créditos de ráfaga: una t3 bajaría su velocidad
+    # a mitad de la medición al gastar los créditos. Cada réplica del
+    # trabajador pide 2 vCPU y cabe una por nodo.
+    instanceType: m5.xlarge
+    desiredCapacity: 3
+    minSize: 3
+    maxSize: 3
+    volumeSize: 30
+    volumeType: gp3
+    # Nodos en subredes privadas; salen a internet por el NAT para bajar las
+    # imágenes de ECR.
+    privateNetworking: true
+    labels:
+      rol: trabajo

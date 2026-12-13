@@ -1,0 +1,19 @@
+# Nombre estable para los trabajadores dentro del clúster. ClusterIP: no se
+# expone fuera; solo el despachador lo llama. kube-proxy reparte cada conexión
+# nueva entre los pods listos (los que pasan la sonda /readyz).
+apiVersion: v1
+kind: Service
+metadata:
+  name: trabajador
+  labels:
+    app.kubernetes.io/name: trabajador
+    app.kubernetes.io/part-of: filtros
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: trabajador
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+      protocol: TCP

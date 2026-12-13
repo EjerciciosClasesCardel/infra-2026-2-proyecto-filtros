@@ -1,0 +1,17 @@
+# Clase de disco para el PVC del lote: un volumen EBS gp3 creado por el
+# controlador aws-ebs-csi-driver. EKS no trae una clase gp3 por defecto.
+# WaitForFirstConsumer crea el disco en la misma zona del nodo donde cae el pod
+# del Job; Delete lo borra cuando se borra el PVC, así no queda cobrando.
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: gp3
+  labels:
+    app.kubernetes.io/part-of: filtros
+provisioner: ebs.csi.aws.com
+volumeBindingMode: WaitForFirstConsumer
+reclaimPolicy: Delete
+allowVolumeExpansion: true
+parameters:
+  type: gp3
+  encrypted: "true"

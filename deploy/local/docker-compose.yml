@@ -1,0 +1,90 @@
+# Servicio completo en una sola máquina. Desde la raíz del repositorio:
+#
+#   docker compose -f deploy/local/docker-compose.yml up --build --scale trabajador=4
+#
+# Orden de arranque:
+#   1. generador   escribe el lote en el volumen "lote" y termina.
+#   2. trabajador  N réplicas; cada una se declara lista cuando /readyz da 200.
+#   3. despachador espera a que el generador termine bien y a que los
+#                  trabajadores estén sanos, reparte el lote y reporta el
+#                  throughput en la línea RESULTADO de su log.
+#
+# Los trabajadores no publican puertos en el anfitrión: el despachador los
+# alcanza por la red interna de Compose con el nombre "trabajador", que con
+# --scale resuelve a una dirección por réplica. Para probar uno a mano está el
+# perfil "manual" (ver más abajo).
+name: filtros
+
+x-imagen-trabajador: &imagen-trabajador
+  build:
+    context: ../..
+    dockerfile: trabajador/Dockerfile
+  image: filtros-trabajador:local
+
+services:
+  generador:
+    <<: *imagen-trabajador
+    command: ["sh", "/app/generar_lote.sh"]
+    # Corre como root solo para poder escribir en el volumen recién creado;
+    # al terminar deja permisos para el despachador, que no es root.
+    user: "0:0"
+    environment:
+      DESTINO: /datos/entrada
+      LOTE_N: ${LOTE_N:-16}
+      LOTE_ANCHO: ${LOTE_ANCHO:-2048}
+      LOTE_ALTO: ${LOTE_ALTO:-2048}
+    volumes:
+      - lote:/datos
+    restart: "no"
+
+  trabajador:
+    <<: *imagen-trabajador
+    environment:
+      PUERTO: "8080"
+      # Hilos de OpenMP por petición. Vacío o 0 = los núcleos del contenedor.
+      HILOS: ${HILOS:-0}
+      MAX_CONCURRENTES: "1"
+    expose:
+      - "8080"
+    # El mismo HEALTHCHECK del Dockerfile, contra /readyz.
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8080/readyz').status==200 else 1)"]
+      interval: 5s
+      timeout: 3s
+      start_period: 5s
+      retries: 10
+    restart: unless-stopped
+
+  despachador:
+    build:
+      context: ../..
+      dockerfile: despachador/Dockerfile
+    image: filtros-despachador:local
+    depends_on:
+      generador:
+        condition: service_completed_successfully
+      trabajador:
+        condition: service_healthy
+    environment:
+      ENTRADA: /datos/entrada
+      SALIDA: /datos/salida
+      TRABAJADORES: http://trabajador:8080
+      RESOLVER_IPS: "1"
+      CONCURRENCIA: ${CONCURRENCIA:-4}
+      FILTROS: gris,gaussiano,sobel,otsu
+      ENTORNO: local
+    volumes:
+      - lote:/datos
+    restart: "no"
+
+  # Un trabajador con el puerto 8080 publicado, para probar el contrato con
+  # curl. No arranca con "up" a menos que se pida el perfil:
+  #   docker compose -f deploy/local/docker-compose.yml --profile manual up trabajador-manual
+  trabajador-manual:
+    <<: *imagen-trabajador
+    profiles: ["manual"]
+    ports:
+      - "8080:8080"
+
+volumes:
+  lote:
