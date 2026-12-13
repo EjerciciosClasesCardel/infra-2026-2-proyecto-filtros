@@ -3,18 +3,24 @@ import concurrent.futures
 import time
 import csv
 import socket
+import sys
 import urllib.request
 import urllib.error
 from pathlib import Path
 
 URL_TRABAJADOR = os.environ.get("URL_TRABAJADOR", "http://trabajador:8000")
 CONCURRENCIA = int(os.environ.get("CONCURRENCIA", "4"))
-CADENA_FILTROS = "gris,gaussiano,sobel,otsu"
+CADENA_FILTROS = os.environ.get("FILTROS_POR_DEFECTO", "gris,gaussiano,sobel,otsu")
 DIR_ENTRADA = "/datos/entrada"
 DIR_SALIDA = "/datos/salida"
 
 def contar_trabajadores():
     """Pregunta al DNS de Docker cuántas IPs resuelven para el nombre del servicio."""
+    # En Kubernetes el nombre del Service resuelve a una sola IP, así que el
+    # número de réplicas llega por variable de ambiente.
+    declarados = os.environ.get("TRABAJADORES", "")
+    if declarados.isdigit():
+        return int(declarados)
     try:
         # En Docker Compose, el DNS interno resuelve el nombre 'trabajador' 
         # a la IP de cada réplica.
@@ -84,6 +90,10 @@ def main():
         if f.tell() == 0:
             writer.writerow(["entorno", "trabajadores", "concurrencia", "imagenes", "segundos"])
         writer.writerow([entorno, num_trabajadores, CONCURRENCIA, exitos, f"{total_segundos:.2f}"])
+
+    # Si alguna imagen falló, el Job (o el contenedor) debe quedar en error
+    if exitos < len(imagenes):
+        sys.exit(1)
 
 if __name__ == "__main__":
     main()

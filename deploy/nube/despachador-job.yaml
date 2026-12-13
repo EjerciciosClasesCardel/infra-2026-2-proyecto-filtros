@@ -24,6 +24,9 @@ spec:
               done
               echo "imagenes generadas:"
               ls /datos/entrada | wc -l
+          resources:
+            requests: { cpu: "250m", memory: "128Mi" }
+            limits:   { cpu: "1", memory: "512Mi" }
           volumeMounts:
             - { name: datos, mountPath: /datos }
       containers:
@@ -39,6 +42,12 @@ spec:
             - name: CONCURRENCIA
               valueFrom:
                 configMapKeyRef: { name: filtros-config, key: CONCURRENCIA }
+            - name: FILTROS_POR_DEFECTO
+              valueFrom:
+                configMapKeyRef: { name: filtros-config, key: FILTROS_POR_DEFECTO }
+          resources:
+            requests: { cpu: "250m", memory: "128Mi" }
+            limits:   { cpu: "1", memory: "512Mi" }
           volumeMounts:
             - { name: datos, mountPath: /datos }
       volumes:

@@ -15,3 +15,8 @@ compile_commands.json
 # Binarios generados por make
 motor/arnes_histograma
 motor/pruebas_reducciones
+
+__pycache__/
+build/
+deploy/local/entrada/
+deploy/local/salida/

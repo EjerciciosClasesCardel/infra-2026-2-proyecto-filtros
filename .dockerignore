@@ -1,0 +1,10 @@
+**/.git
+motor/motor
+motor/comparar
+motor/generar
+motor/arnes
+motor/arnes_histograma
+motor/pruebas_reducciones
+deploy/local/entrada
+deploy/local/salida
+**/__pycache__

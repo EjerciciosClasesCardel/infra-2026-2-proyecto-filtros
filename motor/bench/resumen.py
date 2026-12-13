@@ -208,8 +208,17 @@ def seccion_perfil(ruta):
         return "```text\n" + fh.read().rstrip() + "\n```"
 
 
+def bloque_texto(nombre):
+    ruta = os.path.join(AQUI, "..", "..", "mediciones", nombre)
+    if not os.path.exists(ruta):
+        return f"_Todavía no existe `mediciones/{nombre}`: se genera con `bash bench/entrega.sh`._"
+    with open(ruta, encoding="utf-8") as fh:
+        return "```text\n" + fh.read().rstrip() + "\n```"
+
+
 def construir(m, ruta_perfil):
     return {
+        "maquina": bloque_texto("maquina.txt"), "identidad": bloque_texto("identidad.txt"),
         "ses": seccion_ses(m), "grafica": seccion_grafica(m), "gauss": seccion_gauss(m),
         "hist": seccion_hist(m), "opt": seccion_opt(m), "peor": seccion_peor(m),
         "amdahl": seccion_amdahl(m), "perfil": seccion_perfil(ruta_perfil), "cifras": seccion_cifras(m),

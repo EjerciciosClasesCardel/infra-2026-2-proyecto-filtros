@@ -1,10 +1,31 @@
 services:
+  # Crea el lote de 64 imágenes de 1024x1024 si no existe y termina.
+  generar-lote:
+    build:
+      context: ../../
+      dockerfile: deploy/nube/Dockerfile.generador
+    command:
+      - sh
+      - -c
+      - |
+        mkdir -p /datos/entrada
+        for i in $$(seq -w 1 64); do
+          [ -f /datos/entrada/img_$$i.ppm ] || generar /datos/entrada/img_$$i.ppm 1024 1024
+        done
+    volumes:
+      - ./entrada:/datos/entrada
+
   trabajador:
     build:
       context: ../../
       dockerfile: trabajador/Dockerfile
     environment:
       OMP_NUM_THREADS: "2"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/readyz')"]
+      interval: 2s
+      timeout: 5s
+      retries: 15
 
   despachador:
     build:
@@ -19,4 +40,7 @@ services:
       - ./salida:/datos/salida
       - ../../mediciones:/app/mediciones
     depends_on:
-      - trabajador
+      generar-lote:
+        condition: service_completed_successfully
+      trabajador:
+        condition: service_healthy

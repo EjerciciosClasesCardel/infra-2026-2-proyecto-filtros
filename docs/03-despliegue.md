@@ -48,14 +48,38 @@ CMD ["python", "despachador.py"]
 ```
 
 ## 1.3 Archivo de docker-compose
+
+`docker compose up --build` es la única orden. `generar-lote` crea las 64 imágenes si faltan, cada trabajador se declara sano cuando `/readyz` responde y solo entonces arranca el despachador.
+
 ```yml
 services:
+  # Crea el lote de 64 imágenes de 1024x1024 si no existe y termina.
+  generar-lote:
+    build:
+      context: ../../
+      dockerfile: deploy/nube/Dockerfile.generador
+    command:
+      - sh
+      - -c
+      - |
+        mkdir -p /datos/entrada
+        for i in $$(seq -w 1 64); do
+          [ -f /datos/entrada/img_$$i.ppm ] || generar /datos/entrada/img_$$i.ppm 1024 1024
+        done
+    volumes:
+      - ./entrada:/datos/entrada
+
   trabajador:
     build:
       context: ../../
       dockerfile: trabajador/Dockerfile
     environment:
-      OMP_NUM_THREADS: "2" # 2 hilos de OpenMP por cada trabajador
+      OMP_NUM_THREADS: "2"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/readyz')"]
+      interval: 2s
+      timeout: 5s
+      retries: 15
 
   despachador:
     build:
@@ -63,14 +87,17 @@ services:
       dockerfile: despachador/Dockerfile
     environment:
       URL_TRABAJADOR: "http://trabajador:8000"
-      CONCURRENCIA: "8" # Peticiones en vuelo simultáneas
+      CONCURRENCIA: "8"
       ENTORNO: "local"
     volumes:
       - ./entrada:/datos/entrada
       - ./salida:/datos/salida
       - ../../mediciones:/app/mediciones
     depends_on:
-      - trabajador
+      generar-lote:
+        condition: service_completed_successfully
+      trabajador:
+        condition: service_healthy
 ```
 
 ## 1.4 Medición de Throughput (Local)
@@ -80,14 +107,11 @@ Máquina de medición: Intel Core i7-1165G7 @ 2.80GHz (4 núcleos físicos, 8 hi
 
 | Entorno | Trabajadores | Hilos por trabajador (OMP) | Concurrencia | Imágenes | Segundos | Throughput (img/s) |
 |---|---|---|---|---|---|---|
-| Local | 1 | 2 | 8 | 64 | 3.15 | 20.29 |
-| Local | 4 | 2 | 8 | 64 | 1.43 | 44.65 |
+| Local | 1 | 2 | 8 | 64 | 3.15 | 20.32 |
+| Local | 4 | 2 | 8 | 64 | 1.43 | 44.76 |
 
 **Análisis:**
-<<<<<<< HEAD
-Al pasar de 1 a 4 trabajadores, el throughput aumentó 2.2 veces. Aunque el aumento es significativo, no es lineal (no es 4x). Esto ocurre porque la máquina local tiene recursos físicos finitos (núcleos de CPU), y al ejecutar 4 contenedores del trabajador (cada uno usando 2 hilos con OpenMP), el sistema operativo satura los núcleos disponibles. Esta observación coincide con lo expuesto en el enunciado: "el reparto no crea capacidad nueva: lo que se observa es cómo se comporta el servicio cuando el cómputo ya ocupa la máquina".
-=======
-Al pasar de 1 a 4 trabajadores, el *throughput* aumentó 2.89 veces. Aunque el aumento es significativo, no es lineal (no es 4x). Esto ocurre porque la máquina local tiene recursos físicos finitos (núcleos de CPU), y al ejecutar 4 contenedores del trabajador (cada uno usando 2 hilos con OpenMP), el sistema operativo satura los núcleos disponibles.
+Al pasar de 1 a 4 trabajadores, el *throughput* aumentó 2,20 veces (eficiencia 0,55), no 4. La máquina tiene núcleos finitos y 4 contenedores con 2 hilos cada uno ya la ocupan: el reparto no crea capacidad nueva. La lectura detallada está en `04-conclusiones.md`, sección 1.2.
 
 <!-- INICIO SECCIÓN NUBE (Persona D) -->
 
@@ -129,7 +153,8 @@ Todo está en `deploy/nube/`. Nada se configuró desde la consola web.
 - **CPU: 2 de request y 2 de limit.** Cada réplica corre con `OMP_NUM_THREADS=2`. Pedir exactamente 2 CPU hace que los dos hilos tengan núcleos propios; si el limit fuera menor, el planificador de Linux los frenaría y las mediciones no dirían nada sobre el paralelismo.
 - **Una réplica por nodo.** Un `e2-standard-4` tiene 4 vCPU y deja cerca de 3.9 asignables. Con 2 CPU por réplica entra una por nodo, y los 3 nodos alojan las 3 réplicas sin competir entre sí.
 - **Memoria: 512 MiB de request y 1 GiB de limit.** Una imagen de 1024x1024 en color pesa 3 MiB y la imagen intermedia del gaussiano, en `double`, unos 8 MiB. El trabajador atiende de a una petición, así que el uso real son decenas de MiB; el margen cubre el intérprete de Python y el binario del motor. <!-- COMPLETAR: pegar la salida de `kubectl top pod` como respaldo -->
-- **Sondas.** `/healthz` (liveness) y `/readyz` (readiness) con `timeoutSeconds: 5`: el trabajador usa `HTTPServer` y atiende de a una petición, así que una sonda puede esperar mientras termina un filtro.
+- **Despachador y generador:** request de 250m CPU y 128 MiB, limit de 1 CPU y 512 MiB. Pasan casi todo el tiempo esperando red o escribiendo archivos, y el request pequeño no desplaza a las réplicas.
+- **Sondas.** `/healthz` (liveness) y `/readyz` (readiness) con `timeoutSeconds: 5`: el trabajador usa `ThreadingHTTPServer`, así que las sondas responden mientras se procesa una imagen; un candado deja correr un solo motor a la vez por réplica.
 
 ## 2.4 Autenticación: Workload Identity Federation
 
@@ -176,8 +201,8 @@ $$S(r) = \frac{X(r)}{X(1)} \qquad E(r) = \frac{S(r)}{r}$$
 
 | Entorno | Trabajadores o réplicas | Hilos por trabajador | Imágenes | Segundos | img/s | S | E |
 |---|---|---|---|---|---|---|---|
-| Local (Compose) | 1 | 2 | 64 | 4.21 | 15.19 | 1.00 | 1.00 |
-| Local (Compose) | 4 | 2 | 64 | 1.46 | 43.91 | 2.89 | 0.72 |
+| Local (Compose) | 1 | 2 | 64 | 3.15 | 20.32 | 1.00 | 1.00 |
+| Local (Compose) | 4 | 2 | 64 | 1.43 | 44.76 | 2.20 | 0.55 |
 | GKE | 1 | 2 | 64 | | | | |
 | GKE | 3 | 2 | 64 | | | | |
 
@@ -199,4 +224,3 @@ $ gcloud compute disks list
 <!-- COMPLETAR: salida de los dos `list` vacíos -->
 
 <!-- FIN SECCIÓN NUBE (Persona D) -->
->>>>>>> origin/main

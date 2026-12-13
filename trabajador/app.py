@@ -1,11 +1,26 @@
 import os
 import subprocess
 import tempfile
+import threading
 import time
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
 MOTOR_PATH = "/app/motor/motor" # Ruta donde estará el binario en el contenedor
+
+# Un solo motor a la vez por réplica. El servidor atiende cada conexión en su
+# propio hilo para que las sondas respondan mientras se procesa una imagen.
+CANDADO_MOTOR = threading.Lock()
+
+
+def motor_responde():
+    """Ejecuta el binario sin argumentos: debe imprimir el uso y salir con 2."""
+    try:
+        r = subprocess.run([MOTOR_PATH], capture_output=True, timeout=3)
+        return r.returncode == 2
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
 
 class TrabajadorHandler(BaseHTTPRequestHandler):
     
@@ -15,8 +30,8 @@ class TrabajadorHandler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(b"OK")
         elif self.path == '/readyz':
-            # Verifica que el binario del motor exista y se pueda ejecutar
-            if os.path.isfile(MOTOR_PATH) and os.access(MOTOR_PATH, os.X_OK):
+            # Verifica que el binario del motor esté presente y responda
+            if motor_responde():
                 self.send_response(200)
                 self.end_headers()
                 self.wfile.write(b"READY")
@@ -61,12 +76,13 @@ class TrabajadorHandler(BaseHTTPRequestHandler):
             env = os.environ.copy()
             env["OMP_NUM_THREADS"] = hilos
             
-            inicio = time.perf_counter()
-            resultado = subprocess.run(
-                [MOTOR_PATH, filtros, ruta_in, ruta_out],
-                capture_output=True, text=True, env=env
-            )
-            fin = time.perf_counter()
+            with CANDADO_MOTOR:
+                inicio = time.perf_counter()
+                resultado = subprocess.run(
+                    [MOTOR_PATH, filtros, ruta_in, ruta_out],
+                    capture_output=True, text=True, env=env
+                )
+                fin = time.perf_counter()
             tiempo_ms = int((fin - inicio) * 1000)
 
             if resultado.returncode != 0:
@@ -98,6 +114,6 @@ class TrabajadorHandler(BaseHTTPRequestHandler):
 
 if __name__ == '__main__':
     port = int(os.environ.get("PORT", 8000))
-    server = HTTPServer(('0.0.0.0', port), TrabajadorHandler)
+    server = ThreadingHTTPServer(('0.0.0.0', port), TrabajadorHandler)
     print(f"Trabajador escuchando en el puerto {port}")
     server.serve_forever()
