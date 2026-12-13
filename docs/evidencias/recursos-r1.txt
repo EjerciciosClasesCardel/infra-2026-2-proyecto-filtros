@@ -1,0 +1,15 @@
+NAME                         READY   UP-TO-DATE   AVAILABLE   AGE   CONTAINERS   IMAGES                                                                                                                 SELECTOR
+deployment.apps/trabajador   1/1     1            1           41s   trabajador   us-central1-docker.pkg.dev/infra-2026-2-proyecto-filtros/filtros/trabajador:f6e5c7d75e8eb693b774a0e0ba0d90417949f4a8   app=trabajador
+
+NAME                                        READY   STATUS      RESTARTS   AGE   IP           NODE                                         NOMINATED NODE   READINESS GATES
+pod/despachador-gh-48865156481-2-r1-zckcc   0/1     Completed   0          28s   10.60.0.17   gke-filtros-gke-default-pool-86be903e-9s6v   <none>           <none>
+pod/trabajador-77c58ddf58-t28tw             1/1     Running     0          41s   10.60.0.16   gke-filtros-gke-default-pool-86be903e-9s6v   <none>           <none>
+
+NAME                 TYPE        CLUSTER-IP     EXTERNAL-IP   PORT(S)    AGE   SELECTOR
+service/trabajador   ClusterIP   34.118.226.3   <none>        8000/TCP   43s   app=trabajador
+
+NAME                         STATUS   VOLUME                                     CAPACITY   ACCESS MODES   STORAGECLASS   VOLUMEATTRIBUTESCLASS   AGE   VOLUMEMODE
+persistentvolumeclaim/lote   Bound    pvc-f9449133-544f-4a8e-8701-cab1ca60d61e   1Gi        RWO            standard-rwo   <unset>                 43s   Filesystem
+
+NAME                                        STATUS     COMPLETIONS   DURATION   AGE   CONTAINERS    IMAGES                                                                                                                  SELECTOR
+job.batch/despachador-gh-48865156481-2-r1   Complete   1/1           23s        29s   despachador   us-central1-docker.pkg.dev/infra-2026-2-proyecto-filtros/filtros/despachador:f6e5c7d75e8eb693b774a0e0ba0d90417949f4a8   batch.kubernetes.io/controller-uid=7c91e57a-8f47-49b1-87ae-29b03d810619

@@ -1,0 +1,24 @@
+Fetching cluster endpoint and auth data.
+kubeconfig entry generated for filtros-gke.
+NAME   STATUS   VOLUME                                     CAPACITY   ACCESS MODES   STORAGECLASS   VOLUMEATTRIBUTESCLASS   AGE     VOLUMEMODE
+lote   Bound    pvc-61741563-b3ce-46b3-8875-2873b7096e44   1Gi        RWO            standard-rwo   <unset>                 2m57s   Filesystem
+namespace "filtros" deleted
+No resources found
+Deleting cluster filtros-gke...
+.................................................................................................................................................................................................................................................................................................................................done.
+Deleted [https://container.googleapis.com/v1/projects/infra-2026-2-proyecto-filtros/zones/us-central1-a/clusters/filtros-gke].
+Listed 0 items.
+Listing items under project infra-2026-2-proyecto-filtros, across all locations.
+
+ARTIFACT_REGISTRY
+
+REPOSITORY: filtros
+FORMAT: DOCKER
+MODE: STANDARD_REPOSITORY
+DESCRIPTION: 
+LOCATION: us-central1
+LABELS: 
+ENCRYPTION: Google-managed key
+CREATE_TIME: 2026-12-09T21:20:20
+UPDATE_TIME: 2026-12-11T20:17:02
+SIZE (MB): 50.792
