@@ -1,0 +1,18 @@
+$ OMP_NUM_THREADS=1 perf stat -e cycles,instructions,cache-references,cache-misses,LLC-loads,LLC-load-misses ./arnes gaussiano_base medicion.ppm 20
+gaussiano_base con 1 hilo: mediana 179.843 ms sobre 19 corridas
+
+ Performance counter stats for './arnes gaussiano_base medicion.ppm 20':
+
+    12.981.644.199      cycles:u
+    51.387.382.362      instructions:u
+        92.273.036      cache-references:u
+        28.044.380      cache-misses:u
+           375.730      LLC-loads:u
+           328.678      LLC-load-misses:u
+
+       3,667016580 seconds time elapsed
+
+       2,810738000 seconds user
+       0,833281000 seconds sys
+
+
