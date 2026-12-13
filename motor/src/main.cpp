@@ -11,6 +11,7 @@ namespace {
 const char* USO =
     "uso: motor <filtros> <entrada> <salida> [--secuencial]\n"
     "  filtros: lista separada por comas de gris, caja, gaussiano, sobel, otsu, ecualizar\n"
+    "           (para comparar: gaussiano_directo, gaussiano_bloques)\n"
     "  ejemplo: motor gris,gaussiano,sobel,otsu entrada.ppm salida.pgm\n";
 
 std::vector<std::string> partir(const std::string& lista) {
@@ -25,7 +26,8 @@ std::vector<std::string> partir(const std::string& lista) {
 
 bool conocido(const std::string& filtro) {
     return filtro == "gris" || filtro == "caja" || filtro == "gaussiano" ||
-           filtro == "sobel" || filtro == "otsu" || filtro == "ecualizar";
+           filtro == "sobel" || filtro == "otsu" || filtro == "ecualizar" ||
+           filtro == "gaussiano_directo" || filtro == "gaussiano_bloques";
 }
 
 Imagen aplicar(const std::string& filtro, const Imagen& entrada, bool secuencial) {
@@ -33,6 +35,14 @@ Imagen aplicar(const std::string& filtro, const Imagen& entrada, bool secuencial
     if (filtro == "caja") return secuencial ? caja_secuencial(entrada) : caja_paralelo(entrada);
     if (filtro == "gaussiano") {
         return secuencial ? gaussiano_secuencial(entrada) : gaussiano_paralelo(entrada);
+    }
+    if (filtro == "gaussiano_directo") {
+        return secuencial ? gaussiano_directo_secuencial(entrada) : gaussiano_directo_paralelo(entrada);
+    }
+    // La versión por bloques es solo paralela; con --secuencial se aplica la
+    // referencia de dos pasadas, que es contra la que tiene que coincidir.
+    if (filtro == "gaussiano_bloques") {
+        return secuencial ? gaussiano_secuencial(entrada) : gaussiano_bloques_paralelo(entrada);
     }
     if (filtro == "sobel") return secuencial ? sobel_secuencial(entrada) : sobel_paralelo(entrada);
     if (filtro == "otsu") return secuencial ? otsu_secuencial(entrada) : otsu_paralelo(entrada);

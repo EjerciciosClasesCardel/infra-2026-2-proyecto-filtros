@@ -1,5 +1,6 @@
 #include "filtros.hpp"
 
+#include <algorithm>
 #include <stdexcept>
 #include <omp.h>
 #include <vector>
@@ -150,6 +151,113 @@ Imagen gaussiano_paralelo(const Imagen& e) {
                     suma += k[j + 2] * temp[(static_cast<std::size_t>(py) * e.ancho + x) * e.canales + c];
                 }
                 s.poner(x, y, c, redondear(suma / 16.0));
+            }
+        }
+    }
+    return s;
+}
+
+namespace {
+
+// Pesos de la máscara 5x5 del gaussiano directo: k[j] * k[i]. Todos son enteros
+// y su suma es 256, así que dividir entre 256.0 es exacto en coma flotante.
+constexpr int NUCLEO[5] = {1, 4, 6, 4, 1};
+
+// Un píxel de salida del gaussiano directo, para un canal.
+inline unsigned char gaussiano_directo_pixel(const Imagen& e, int x, int y, int c) {
+    double suma = 0.0;
+    for (int j = -2; j <= 2; ++j) {
+        const int fila = recortar(y + j, e.alto);
+        for (int i = -2; i <= 2; ++i) {
+            suma += NUCLEO[j + 2] * NUCLEO[i + 2] * static_cast<double>(e.en(recortar(x + i, e.ancho), fila, c));
+        }
+    }
+    return redondear(suma / 256.0);
+}
+
+}  // namespace
+
+Imagen gaussiano_directo_secuencial(const Imagen& e) {
+    Imagen s = e;
+    for (int y = 0; y < e.alto; ++y) {
+        for (int x = 0; x < e.ancho; ++x) {
+            for (int c = 0; c < e.canales; ++c) {
+                s.poner(x, y, c, gaussiano_directo_pixel(e, x, y, c));
+            }
+        }
+    }
+    return s;
+}
+
+Imagen gaussiano_directo_paralelo(const Imagen& e) {
+    Imagen s = e;
+    #pragma omp parallel for schedule(static)
+    for (int y = 0; y < e.alto; ++y) {
+        for (int x = 0; x < e.ancho; ++x) {
+            for (int c = 0; c < e.canales; ++c) {
+                s.poner(x, y, c, gaussiano_directo_pixel(e, x, y, c));
+            }
+        }
+    }
+    return s;
+}
+
+// Filas de salida por bloque en la versión fusionada. Con 4096 columnas y un
+// canal, el buffer de un hilo ocupa (16 + 4) * 4096 * 8 = 640 KiB: cabe en la
+// caché L2 de un núcleo. Cada bloque recalcula 4 filas de margen, así que un
+// bloque chico repite mucho trabajo y uno grande saca el buffer de la caché.
+// El valor se puede cambiar al compilar (-DBLOQUE_FILAS=8) y
+// bench/barrido_bloque.sh mide varios para la máquina en la que se corra.
+#ifndef BLOQUE_FILAS
+#define BLOQUE_FILAS 16
+#endif
+constexpr int BLOQUE = BLOQUE_FILAS;
+
+Imagen gaussiano_bloques_paralelo(const Imagen& e) {
+    Imagen s = e;
+    const std::size_t fila_doubles = static_cast<std::size_t>(e.ancho) * e.canales;
+    const int bloques = (e.alto + BLOQUE - 1) / BLOQUE;
+
+    #pragma omp parallel
+    {
+        // Un buffer por hilo: BLOQUE filas de salida más dos de margen
+        // por arriba y dos por abajo.
+        std::vector<double> temp(static_cast<std::size_t>(BLOQUE + 4) * fila_doubles);
+
+        #pragma omp for schedule(static)
+        for (int b = 0; b < bloques; ++b) {
+            const int y0 = b * BLOQUE;
+            const int y1 = std::min(y0 + BLOQUE, e.alto);
+
+            // Pasada horizontal de las filas y0-2 .. y1+1. Las que se salen de
+            // la imagen se calculan sobre la fila de borde que les corresponde
+            // (misma convención de bordes que la versión de dos pasadas).
+            for (int yy = y0 - 2; yy < y1 + 2; ++yy) {
+                const int fy = recortar(yy, e.alto);
+                double* destino = &temp[static_cast<std::size_t>(yy - (y0 - 2)) * fila_doubles];
+                for (int x = 0; x < e.ancho; ++x) {
+                    for (int c = 0; c < e.canales; ++c) {
+                        double suma = 0.0;
+                        for (int i = -2; i <= 2; ++i) {
+                            suma += NUCLEO[i + 2] * e.en(recortar(x + i, e.ancho), fy, c);
+                        }
+                        destino[static_cast<std::size_t>(x) * e.canales + c] = suma / 16.0;
+                    }
+                }
+            }
+
+            // Pasada vertical, leyendo solo del buffer del bloque.
+            for (int y = y0; y < y1; ++y) {
+                for (int x = 0; x < e.ancho; ++x) {
+                    for (int c = 0; c < e.canales; ++c) {
+                        double suma = 0.0;
+                        for (int j = -2; j <= 2; ++j) {
+                            const double* fila = &temp[static_cast<std::size_t>(y + j - (y0 - 2)) * fila_doubles];
+                            suma += NUCLEO[j + 2] * fila[static_cast<std::size_t>(x) * e.canales + c];
+                        }
+                        s.poner(x, y, c, redondear(suma / 16.0));
+                    }
+                }
             }
         }
     }

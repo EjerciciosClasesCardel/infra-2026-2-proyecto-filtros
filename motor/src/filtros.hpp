@@ -21,6 +21,21 @@ Imagen caja_paralelo(const Imagen& e);
 Imagen gaussiano_secuencial(const Imagen& e);
 Imagen gaussiano_paralelo(const Imagen& e);
 
+// Forma directa del gaussiano: la máscara de 5x5 completa (el producto externo
+// del núcleo binomial consigo mismo, dividido por 256) en una sola pasada.
+// Cuesta 25 multiplicaciones por píxel contra 10 de la separable y da la misma
+// salida byte a byte. Existe solo para medir cuánto aporta la separabilidad.
+Imagen gaussiano_directo_secuencial(const Imagen& e);
+Imagen gaussiano_directo_paralelo(const Imagen& e);
+
+// Optimización de localidad del gaussiano: las dos pasadas se fusionan por
+// bloques de filas. La pasada horizontal de cada bloque (más dos filas de
+// margen arriba y abajo) se guarda en un buffer pequeño por hilo, que cabe en
+// la caché, y la vertical lee de ahí. La imagen intermedia completa en double
+// (8 bytes por píxel) deja de existir. Misma aritmética, misma salida byte a
+// byte que gaussiano_secuencial.
+Imagen gaussiano_bloques_paralelo(const Imagen& e);
+
 // Magnitud del gradiente de Sobel sobre una imagen de un canal.
 Imagen sobel_secuencial(const Imagen& e);
 Imagen sobel_paralelo(const Imagen& e);
