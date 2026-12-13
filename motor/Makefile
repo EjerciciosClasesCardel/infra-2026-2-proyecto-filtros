@@ -22,4 +22,7 @@ pruebas: all
 clean:
 	rm -f $(BIN)
 
-.PHONY: all pruebas clean
+# El flujo de Actions llama "test"; es la misma orden.
+test: pruebas
+
+.PHONY: all pruebas test clean

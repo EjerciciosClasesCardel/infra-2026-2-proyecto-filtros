@@ -1,0 +1,4 @@
+# Las imágenes de prueba son binarias: sin diff de texto ni conversión de
+# fines de línea.
+*.ppm binary
+*.pgm binary
