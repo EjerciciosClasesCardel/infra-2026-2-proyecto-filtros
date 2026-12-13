@@ -1,4 +1,5 @@
 # El trabajador usa solo la biblioteca estándar de Python 3.12:
 # http.server para el servidor y subprocess para correr el motor.
-# El archivo se deja para que la imagen siga la convención de instalar
-# dependencias con pip aunque la lista esté vacía.
+# La lista está vacía a propósito y el Dockerfile no corre pip: si algún día
+# hace falta un paquete, se agrega aquí con versión fija (paquete==x.y.z) y
+# se vuelve a poner el pip install en el Dockerfile.

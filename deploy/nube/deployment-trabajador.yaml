@@ -35,6 +35,9 @@ spec:
           labelSelector:
             matchLabels:
               app.kubernetes.io/name: trabajador
+      # El trabajador no habla con la API de Kubernetes: no se le monta el
+      # token de la cuenta de servicio.
+      automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
         runAsUser: 10001
@@ -50,12 +53,16 @@ spec:
           resources:
             # requests = limits en CPU: el pod es Guaranteed y el motor no
             # sufre estrangulamiento a mitad de una imagen.
+            # El disco efímero guarda la entrada y la salida temporales del
+            # motor: dos archivos de unos 12 MiB por imagen.
             requests:
               cpu: "2"
               memory: 512Mi
+              ephemeral-storage: 256Mi
             limits:
               cpu: "2"
               memory: 1Gi
+              ephemeral-storage: 1Gi
           # Vida: el proceso responde. Atiende en su propio hilo, así que
           # responde aunque el motor esté ocupado con una imagen.
           livenessProbe:

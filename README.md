@@ -67,7 +67,7 @@ compilado:
 ```console
 $ make -C motor motor generar
 $ MOTOR=motor/motor GENERAR=motor/generar PUERTO=8080 python3 trabajador/app.py &
-$ DESTINO=/tmp/lote/entrada GENERAR=motor/generar sh trabajador/generar_lote.sh
+$ DESTINO=/tmp/lote/entrada GENERAR=motor/generar bash trabajador/generar_lote.sh
 $ ENTRADA=/tmp/lote/entrada SALIDA=/tmp/lote/salida TRABAJADORES=http://localhost:8080 \
     python3 despachador/despachador.py
 ```

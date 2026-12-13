@@ -15,9 +15,9 @@ COMPOSE=(docker compose -f deploy/local/docker-compose.yml)
 CSV=mediciones/servicio.csv
 REPETICIONES="${REPETICIONES:-3}"
 CANTIDADES=("$@")
-[ ${#CANTIDADES[@]} -eq 0 ] && CANTIDADES=(1 4)
+[[ ${#CANTIDADES[@]} -eq 0 ]] && CANTIDADES=(1 4)
 
-[ -s "$CSV" ] || echo "entorno,trabajadores,concurrencia,imagenes,segundos" > "$CSV"
+[[ -s "$CSV" ]] || echo "entorno,trabajadores,concurrencia,imagenes,segundos" > "$CSV"
 
 "${COMPOSE[@]}" build
 "${COMPOSE[@]}" run --rm generador

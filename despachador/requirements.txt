@@ -1,2 +1,5 @@
 # El despachador usa solo la biblioteca estándar de Python 3.12:
 # urllib para las peticiones y concurrent.futures para la concurrencia.
+# La lista está vacía a propósito y el Dockerfile no corre pip: si algún día
+# hace falta un paquete, se agrega aquí con versión fija (paquete==x.y.z) y
+# se vuelve a poner el pip install en el Dockerfile.

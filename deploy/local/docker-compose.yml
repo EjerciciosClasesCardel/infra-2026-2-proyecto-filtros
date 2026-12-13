@@ -24,7 +24,7 @@ x-imagen-trabajador: &imagen-trabajador
 services:
   generador:
     <<: *imagen-trabajador
-    command: ["sh", "/app/generar_lote.sh"]
+    command: ["bash", "/app/generar_lote.sh"]
     # Corre como root solo para poder escribir en el volumen recién creado;
     # al terminar deja permisos para el despachador, que no es root.
     user: "0:0"

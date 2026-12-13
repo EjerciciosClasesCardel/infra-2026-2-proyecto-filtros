@@ -20,8 +20,8 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/* \
  && useradd --create-home --uid 10001 trabajador
 WORKDIR /app
-COPY trabajador/requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+# Sin pip install: el trabajador solo usa la biblioteca estándar (ver
+# requirements.txt), así que la imagen no descarga paquetes de terceros.
 COPY --from=compilacion /src/motor/motor /src/motor/generar /app/
 # Falla la construcción si al motor le falta una biblioteca.
 RUN /app/motor 2>&1 | grep -q uso

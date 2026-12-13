@@ -20,6 +20,8 @@ spec:
         app.kubernetes.io/part-of: filtros
     spec:
       restartPolicy: Never
+      # Ni el generador ni el despachador hablan con la API de Kubernetes.
+      automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
         runAsUser: 10001
@@ -28,7 +30,7 @@ spec:
       initContainers:
         - name: generador
           image: IMAGEN_TRABAJADOR
-          command: ["sh", "/app/generar_lote.sh"]
+          command: ["bash", "/app/generar_lote.sh"]
           envFrom:
             - configMapRef:
                 name: filtros-config
@@ -36,9 +38,11 @@ spec:
             requests:
               cpu: 250m
               memory: 128Mi
+              ephemeral-storage: 64Mi
             limits:
               cpu: "1"
               memory: 256Mi
+              ephemeral-storage: 128Mi
           volumeMounts:
             - name: lote
               mountPath: /datos
@@ -52,9 +56,11 @@ spec:
             requests:
               cpu: 250m
               memory: 256Mi
+              ephemeral-storage: 64Mi
             limits:
               cpu: "1"
               memory: 512Mi
+              ephemeral-storage: 128Mi
           volumeMounts:
             - name: lote
               mountPath: /datos

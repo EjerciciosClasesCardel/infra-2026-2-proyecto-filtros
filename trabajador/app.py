@@ -193,7 +193,10 @@ def main():
     servidor.daemon_threads = True
     log.info("escuchando en el puerto %d", PUERTO)
     try:
-        servidor.serve_forever()
+        # HTTP sin TLS a propósito: el trabajador solo se alcanza dentro de la
+        # red de Compose o del clúster (Service ClusterIP, sin puertos
+        # publicados) y lo único que viaja son imágenes de prueba generadas.
+        servidor.serve_forever()  # NOSONAR
     except KeyboardInterrupt:
         pass
 
