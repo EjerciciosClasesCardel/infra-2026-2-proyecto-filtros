@@ -137,6 +137,7 @@ En 03-despliegue.md, la seccion local:
 ---
 
 ## Persona D - Nube: GKE, GitHub Actions y SonarQube
+# Yilmar
 
 ### Que implementa
 
@@ -172,6 +173,36 @@ En 04-conclusiones.md:
 ### Riesgo de bloqueo
 
 D depende de que el motor y el trabajador ya funcionen para poder desplegar. Para no quedar bloqueado, D empieza por los YAML, el workflow y SonarQube en seco con imagenes de prueba, y los sustituye por las reales cuando A, B y C las tengan listas.
+
+
+### Despliegue en la nube (GKE)
+
+El flujo `.github/workflows/desplegar.yml` compila el motor con `-Wall -Wextra`,
+corre `make -C motor pruebas`, analiza con SonarQube Cloud, publica las imágenes
+con la etiqueta `${{ github.sha }}` y despliega en GKE con `kubectl rollout status`.
+La autenticación usa Workload Identity Federation, sin llaves guardadas. Para desplegar y medir se usa el botón **Run workflow** de la pestaña Actions, con el parámetro `replicas` (1 o 3).
+
+| Nombre | Tipo | Uso |
+|---|---|---|
+| `WIF_PROVIDER` | Secreto | Proveedor de identidad de Workload Identity |
+| `GCP_SA` | Secreto | Cuenta de servicio del despliegue |
+| `SONAR_TOKEN` | Secreto | Token de análisis de SonarQube Cloud |
+| `GCP_PROJECT_ID` | Variable | Proyecto de Google Cloud |
+| `CLUSTER_LISTO` | Variable | `true` solo mientras el clúster existe |
+
+Crear el clúster:
+
+```console
+$ bash deploy/nube/crear-cluster.sh
+```
+
+Apagarlo al terminar la medición:
+
+```console
+$ gcloud container clusters delete filtros --zone us-central1-a --quiet
+$ gcloud container clusters list
+```
+
 
 ---
 

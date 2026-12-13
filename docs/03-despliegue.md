@@ -84,4 +84,119 @@ Máquina de medición: Intel Core i7-1165G7 @ 2.80GHz (4 núcleos físicos, 8 hi
 | Local | 4 | 2 | 8 | 64 | 1.43 | 44.65 |
 
 **Análisis:**
+<<<<<<< HEAD
 Al pasar de 1 a 4 trabajadores, el throughput aumentó 2.2 veces. Aunque el aumento es significativo, no es lineal (no es 4x). Esto ocurre porque la máquina local tiene recursos físicos finitos (núcleos de CPU), y al ejecutar 4 contenedores del trabajador (cada uno usando 2 hilos con OpenMP), el sistema operativo satura los núcleos disponibles. Esta observación coincide con lo expuesto en el enunciado: "el reparto no crea capacidad nueva: lo que se observa es cómo se comporta el servicio cuando el cómputo ya ocupa la máquina".
+=======
+Al pasar de 1 a 4 trabajadores, el *throughput* aumentó 2.89 veces. Aunque el aumento es significativo, no es lineal (no es 4x). Esto ocurre porque la máquina local tiene recursos físicos finitos (núcleos de CPU), y al ejecutar 4 contenedores del trabajador (cada uno usando 2 hilos con OpenMP), el sistema operativo satura los núcleos disponibles.
+
+<!-- INICIO SECCIÓN NUBE (Persona D) -->
+
+# 2. Despliegue en la Nube (GKE)
+
+## 2.1 Visión general
+
+Cada cambio que entra a `main` recorre el mismo camino: Actions compila y prueba el motor, lo analiza con SonarQube, construye las imágenes, las publica en Artifact Registry con el SHA del commit como etiqueta y, cuando el clúster existe, aplica los manifiestos de `deploy/nube/`.
+
+```mermaid
+flowchart LR
+    A[push a main] --> B[probar: make, pruebas, SonarQube]
+    B --> C[publicar: imágenes con el SHA]
+    C --> D[(Artifact Registry)]
+    C --> E{CLUSTER_LISTO = true}
+    E -->|sí| F[desplegar: kubectl apply]
+    D --> F
+    F --> G[Deployment trabajador x réplicas]
+    F --> H[Job despachador + initContainer generador]
+    H -->|POST /procesar| S[Service trabajador]
+    S --> G
+```
+
+## 2.2 Manifiestos de Kubernetes
+
+Todo está en `deploy/nube/`. Nada se configuró desde la consola web.
+
+| Archivo | Qué declara |
+|---|---|
+| `configmap.yaml` | `OMP_NUM_THREADS=2`, cadena `gris,gaussiano,sobel,otsu` y `CONCURRENCIA=8` |
+| `trabajador-deployment.yaml` | Deployment del trabajador, con sondas y recursos. El archivo declara 3 réplicas; el flujo ajusta ese número en cada corrida según el parámetro `replicas` |
+| `trabajador-service.yaml` | Service `ClusterIP` en el puerto 8000: el reparto entre réplicas lo hace Kubernetes |
+| `pvc.yaml` | Volumen de 2 GiB para la entrada y la salida del lote |
+| `despachador-job.yaml` | Job que corre el lote y termina; su `initContainer` genera las 64 imágenes de 1024x1024 |
+| `crear-cluster.sh` | Clúster de 3 nodos `e2-standard-4` |
+
+## 2.3 Justificación de requests y limits
+
+- **CPU: 2 de request y 2 de limit.** Cada réplica corre con `OMP_NUM_THREADS=2`. Pedir exactamente 2 CPU hace que los dos hilos tengan núcleos propios; si el limit fuera menor, el planificador de Linux los frenaría y las mediciones no dirían nada sobre el paralelismo.
+- **Una réplica por nodo.** Un `e2-standard-4` tiene 4 vCPU y deja cerca de 3.9 asignables. Con 2 CPU por réplica entra una por nodo, y los 3 nodos alojan las 3 réplicas sin competir entre sí.
+- **Memoria: 512 MiB de request y 1 GiB de limit.** Una imagen de 1024x1024 en color pesa 3 MiB y la imagen intermedia del gaussiano, en `double`, unos 8 MiB. El trabajador atiende de a una petición, así que el uso real son decenas de MiB; el margen cubre el intérprete de Python y el binario del motor. <!-- COMPLETAR: pegar la salida de `kubectl top pod` como respaldo -->
+- **Sondas.** `/healthz` (liveness) y `/readyz` (readiness) con `timeoutSeconds: 5`: el trabajador usa `HTTPServer` y atiende de a una petición, así que una sonda puede esperar mientras termina un filtro.
+
+## 2.4 Autenticación: Workload Identity Federation
+
+Se eligió Workload Identity Federation en vez de una llave de cuenta de servicio guardada como secreto. Google Cloud confía en los tokens que GitHub emite para este repositorio (la condición del proveedor lo restringe a `yilmar1212/infra-2026-2-proyecto-filtros`) y cada corrida recibe credenciales temporales. No hay una llave de larga vida que se pueda filtrar ni que haya que rotar. La cuenta de servicio `gha-deployer` tiene solo dos roles: `artifactregistry.writer` y `container.developer`.
+
+## 2.5 Imágenes con etiqueta inmutable
+
+Las tres imágenes (`trabajador`, `despachador` y `generador`) se publican solo con el SHA del commit como etiqueta; no existe `latest`. Cada imagen en el registro se rastrea hasta el commit que la produjo. <!-- COMPLETAR: captura 01-tags-sha -->
+
+## 2.6 Flujo de GitHub Actions
+
+| Job | Qué hace |
+|---|---|
+| `probar` | Compila con `-Wall -Wextra`, corre `make -C motor pruebas` y envía el análisis a SonarQube Cloud |
+| `publicar` | Se autentica, construye las tres imágenes, comprueba que `generar` corre en la imagen del generador y publica con el SHA |
+| `desplegar` | Solo si `CLUSTER_LISTO` es `true`: aplica los manifiestos, espera el rollout y el Job, y muestra el throughput en el log |
+
+El despliegue se lanza con **Run workflow** y el parámetro `replicas`, para medir con 3 y con 1 réplica con el mismo código. <!-- COMPLETAR: capturas del rollout y de `kubectl get pods` -->
+
+## 2.7 SonarQube
+
+El análisis corre por CI desde el flujo, con `sonar-project.properties` versionado y sin la aplicación del marketplace. Hallazgos corregidos (commit `f6b8dd4`):
+
+```diff
+--- a/motor/bench/medir.sh
++++ b/motor/bench/medir.sh
+-if [ $# -lt 2 ]; then
++if [[ $# -lt 2 ]]; then
+--- a/motor/tests/pruebas.sh
++++ b/motor/tests/pruebas.sh
+-if [ "$fallos" -eq 0 ]; then
++if [[ "$fallos" -eq 0 ]]; then
+```
+
+`[[ ... ]]` es la forma recomendada en bash: no divide palabras ni falla con variables vacías. <!-- COMPLETAR: capturas del antes y del después en SonarCloud -->
+
+Quedan abiertos, sin corregir a propósito: una inyección en el registro de eventos de `motor/src/main.cpp` (gravedad baja) y los avisos del Dockerfile del despachador (dependencias sin versión fija y usuario root), que se anotan como límites en las conclusiones.
+
+## 2.8 Throughput
+
+Se mide con el mismo lote de 64 imágenes de 1024x1024. Con $X(r)$ las imágenes por segundo con $r$ trabajadores o réplicas:
+
+$$S(r) = \frac{X(r)}{X(1)} \qquad E(r) = \frac{S(r)}{r}$$
+
+| Entorno | Trabajadores o réplicas | Hilos por trabajador | Imágenes | Segundos | img/s | S | E |
+|---|---|---|---|---|---|---|---|
+| Local (Compose) | 1 | 2 | 64 | 4.21 | 15.19 | 1.00 | 1.00 |
+| Local (Compose) | 4 | 2 | 64 | 1.46 | 43.91 | 2.89 | 0.72 |
+| GKE | 1 | 2 | 64 | | | | |
+| GKE | 3 | 2 | 64 | | | | |
+
+Las mediciones locales se hicieron en un Intel Core i7-1165G7 (4 núcleos físicos, 8 hilos, 16 GB de RAM); los nodos de la nube son `e2-standard-4` (4 vCPU). El hardware es distinto, así que las cifras locales y las de la nube se comparan por su comportamiento al aumentar los trabajadores, no por el valor absoluto. <!-- COMPLETAR: observación de dos o tres frases sobre cuándo conviene más hilos por réplica y cuándo más réplicas -->
+
+## 2.9 Gasto del crédito y apagado
+
+Gasto tomado del tablero de facturación: <!-- COMPLETAR: monto y captura 11-facturacion -->.
+
+Apagado, en este orden, con su evidencia:
+
+```console
+$ kubectl delete pvc lote
+$ gcloud container clusters delete filtros --zone us-central1-a --quiet
+$ gcloud container clusters list
+$ gcloud compute disks list
+```
+
+<!-- COMPLETAR: salida de los dos `list` vacíos -->
+
+<!-- FIN SECCIÓN NUBE (Persona D) -->
+>>>>>>> origin/main

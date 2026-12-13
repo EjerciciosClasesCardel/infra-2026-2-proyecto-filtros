@@ -1,0 +1,101 @@
+name: desplegar
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+  workflow_dispatch:
+    inputs:
+      replicas:
+        description: 'Réplicas del trabajador'
+        required: false
+        default: '3'
+
+env:
+  REGION: us-central1
+  ZONA: us-central1-a
+  CLUSTER: filtros
+  REGISTRO: us-central1-docker.pkg.dev/${{ vars.GCP_PROJECT_ID }}/filtros
+
+jobs:
+  probar:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Compilar el motor con -Wall -Wextra (capturando compile_commands.json)
+        run: |
+          sudo apt-get update && sudo apt-get install -y bear
+          bear --output compile_commands.json -- make -C motor
+      - name: Correr pruebas (incluye comparación byte a byte)
+        run: make -C motor pruebas
+      - name: Análisis con SonarQube Cloud
+        uses: SonarSource/sonarqube-scan-action@v5
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          SONAR_HOST_URL: https://sonarcloud.io
+
+  publicar:
+    needs: probar
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Autenticarse en Google Cloud (Workload Identity Federation)
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.WIF_PROVIDER }}
+          service_account: ${{ secrets.GCP_SA }}
+      - uses: google-github-actions/setup-gcloud@v2
+      - name: Publicar imágenes con el SHA como etiqueta
+        run: |
+          gcloud auth configure-docker ${REGION}-docker.pkg.dev --quiet
+          for c in trabajador despachador; do
+            docker build -f $c/Dockerfile -t ${REGISTRO}/$c:${{ github.sha }} .
+            docker push ${REGISTRO}/$c:${{ github.sha }}
+          done
+          docker build -f deploy/nube/Dockerfile.generador -t ${REGISTRO}/generador:${{ github.sha }} .
+          docker run --rm ${REGISTRO}/generador:${{ github.sha }} generar /tmp/prueba.ppm 64 64
+          docker push ${REGISTRO}/generador:${{ github.sha }}
+
+  desplegar:
+    needs: publicar
+    if: ${{ vars.CLUSTER_LISTO == 'true' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      REPLICAS: ${{ inputs.replicas || '3' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.WIF_PROVIDER }}
+          service_account: ${{ secrets.GCP_SA }}
+      - uses: google-github-actions/get-gke-credentials@v2
+        with:
+          cluster_name: ${{ env.CLUSTER }}
+          location: ${{ env.ZONA }}
+      - name: Aplicar manifiestos y esperar el rollout
+        run: |
+          sed -i "s|IMAGEN_TRABAJADOR|${REGISTRO}/trabajador:${{ github.sha }}|" deploy/nube/trabajador-deployment.yaml
+          sed -i "s|replicas: 3|replicas: ${REPLICAS}|" deploy/nube/trabajador-deployment.yaml
+          sed -i "s|IMAGEN_DESPACHADOR|${REGISTRO}/despachador:${{ github.sha }}|" deploy/nube/despachador-job.yaml
+          sed -i "s|IMAGEN_GENERADOR|${REGISTRO}/generador:${{ github.sha }}|" deploy/nube/despachador-job.yaml
+          sed -i "s|REPLICAS_N|${REPLICAS}|" deploy/nube/despachador-job.yaml
+          kubectl delete job despachador --ignore-not-found
+          kubectl apply -f deploy/nube/trabajador-deployment.yaml -f deploy/nube/trabajador-service.yaml -f deploy/nube/configmap.yaml -f deploy/nube/pvc.yaml
+          kubectl rollout status deployment/trabajador --timeout=300s
+          kubectl get pods -o wide
+          kubectl apply -f deploy/nube/despachador-job.yaml
+      - name: Esperar al despachador y mostrar el throughput
+        run: |
+          kubectl wait --for=condition=complete job/despachador --timeout=900s || { kubectl describe job/despachador; kubectl logs job/despachador --all-containers=true || true; exit 1; }
+          echo "=== Réplicas: ${REPLICAS} ==="
+          kubectl logs job/despachador -c generar-lote || true
+          kubectl logs job/despachador -c despachador

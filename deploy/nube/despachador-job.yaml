@@ -1,0 +1,46 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: despachador
+spec:
+  backoffLimit: 0
+  template:
+    spec:
+      restartPolicy: Never
+      initContainers:
+        - name: generar-lote
+          image: IMAGEN_GENERADOR
+          command: ["sh", "-c"]
+          args:
+            - |
+              mkdir -p /datos/entrada
+              n=`ls /datos/entrada 2>/dev/null | wc -l`
+              if [ "$n" -ge 64 ]; then
+                echo "lote ya presente: $n imagenes"
+                exit 0
+              fi
+              for i in `seq -w 1 64`; do
+                generar /datos/entrada/img_$i.ppm 1024 1024
+              done
+              echo "imagenes generadas:"
+              ls /datos/entrada | wc -l
+          volumeMounts:
+            - { name: datos, mountPath: /datos }
+      containers:
+        - name: despachador
+          image: IMAGEN_DESPACHADOR
+          env:
+            - name: URL_TRABAJADOR
+              value: "http://trabajador:8000"
+            - name: ENTORNO
+              value: "nube"
+            - name: TRABAJADORES
+              value: "REPLICAS_N"
+            - name: CONCURRENCIA
+              valueFrom:
+                configMapKeyRef: { name: filtros-config, key: CONCURRENCIA }
+          volumeMounts:
+            - { name: datos, mountPath: /datos }
+      volumes:
+        - name: datos
+          persistentVolumeClaim: { claimName: lote }

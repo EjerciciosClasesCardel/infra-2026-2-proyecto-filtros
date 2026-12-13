@@ -1,0 +1,34 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: trabajador
+spec:
+  replicas: 3
+  selector:
+    matchLabels: { app: trabajador }
+  template:
+    metadata:
+      labels: { app: trabajador }
+    spec:
+      containers:
+        - name: trabajador
+          image: IMAGEN_TRABAJADOR
+          ports:
+            - containerPort: 8000
+          envFrom:
+            - configMapRef: { name: filtros-config }
+          resources:
+            requests: { cpu: "2", memory: "512Mi" }
+            limits:   { cpu: "2", memory: "1Gi" }
+          livenessProbe:
+            httpGet: { path: /healthz, port: 8000 }
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 6
+          readinessProbe:
+            httpGet: { path: /readyz, port: 8000 }
+            initialDelaySeconds: 3
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 6
