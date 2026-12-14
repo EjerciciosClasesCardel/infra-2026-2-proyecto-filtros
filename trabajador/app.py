@@ -8,8 +8,8 @@ from time import perf_counter
 from flask import Flask, Response, request
 
 
-app = Flask(_name_)
-MOTOR_LOCAL = Path(_file_).resolve().parents[1] / "motor/motor"
+app = Flask(__name__)
+MOTOR_LOCAL = Path(__file__).resolve().parents[1] / "motor/motor"
 MOTOR = Path(os.environ.get("RUTA_MOTOR", MOTOR_LOCAL)).resolve()
 FILTROS = {"gris", "gaussiano", "sobel", "otsu", "ecualizacion", "caja"}
 PPM = re.compile(rb"(?:\s|#[^\n]*\n)*P6(?=\s)")
@@ -104,5 +104,5 @@ def procesar():
     return responder_motor(proceso, resultado, milisegundos, hilos)
 
 
-if _name_ == "_main_":
+if __name__ == "__main__":
     app.run(host="0.0.0.0", port=8000)
