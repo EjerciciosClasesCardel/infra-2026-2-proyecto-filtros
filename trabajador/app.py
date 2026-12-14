@@ -8,8 +8,8 @@ from time import perf_counter
 from flask import Flask, Response, request
 
 
-app = Flask(__name__)
-MOTOR_LOCAL = Path(__file__).resolve().parents[1] / "motor/motor"
+app = Flask(_name_)
+MOTOR_LOCAL = Path(_file_).resolve().parents[1] / "motor/motor"
 MOTOR = Path(os.environ.get("RUTA_MOTOR", MOTOR_LOCAL)).resolve()
 FILTROS = {"gris", "gaussiano", "sobel", "otsu", "ecualizacion", "caja"}
 PPM = re.compile(rb"(?:\s|#[^\n]*\n)*P6(?=\s)")
@@ -50,17 +50,40 @@ def readyz():
     return "motor no disponible\n", 503
 
 
-@app.post("/procesar")
-def procesar():
+def leer_solicitud():
     filtros = request.args.get("filtros", "").split(",")
     if any(filtro not in FILTROS for filtro in filtros):
-        return "filtros vacíos o desconocidos\n", 400
+        return filtros, b"", ("filtros vacíos o desconocidos\n", 400)
 
     imagen = request.get_data(cache=False)
+    error = None
     if not imagen:
-        return "falta el cuerpo de la imagen\n", 400
-    if request.mimetype != "application/octet-stream":
-        return "se requiere application/octet-stream\n", 415
+        error = ("falta el cuerpo de la imagen\n", 400)
+    elif request.mimetype != "application/octet-stream":
+        error = ("se requiere application/octet-stream\n", 415)
+    return filtros, imagen, error
+
+
+def responder_motor(proceso, resultado, milisegundos, hilos):
+    if proceso.returncode == 1:
+        motivo = proceso.stderr.decode("utf-8", errors="replace").strip()
+        return Response(motivo + "\n", status=400, mimetype="text/plain")
+    if proceso.returncode != 0 or not resultado.startswith(b"P5\n"):
+        app.logger.error("Respuesta inesperada del motor, código %s", proceso.returncode)
+        return "error del motor\n", 500
+
+    return Response(
+        resultado,
+        mimetype="application/octet-stream",
+        headers={"X-Tiempo-Ms": f"{milisegundos:.3f}", "X-Hilos": str(hilos)},
+    )
+
+
+@app.post("/procesar")
+def procesar():
+    filtros, imagen, error = leer_solicitud()
+    if error is not None:
+        return error
 
     if "gris" not in filtros and PPM.match(imagen):
         filtros.append("gris")
@@ -78,19 +101,8 @@ def procesar():
         app.logger.exception("Falló la ejecución del motor")
         return "motor no disponible\n", 503
 
-    if proceso.returncode == 1:
-        motivo = proceso.stderr.decode("utf-8", errors="replace").strip()
-        return Response(motivo + "\n", status=400, mimetype="text/plain")
-    if proceso.returncode != 0 or not resultado.startswith(b"P5\n"):
-        app.logger.error("Respuesta inesperada del motor, código %s", proceso.returncode)
-        return "error del motor\n", 500
-
-    return Response(
-        resultado,
-        mimetype="application/octet-stream",
-        headers={"X-Tiempo-Ms": f"{milisegundos:.3f}", "X-Hilos": str(hilos)},
-    )
+    return responder_motor(proceso, resultado, milisegundos, hilos)
 
 
-if __name__ == "__main__":
+if _name_ == "_main_":
     app.run(host="0.0.0.0", port=8000)
