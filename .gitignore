@@ -4,9 +4,31 @@ motor/comparar
 motor/generar
 motor/arnes
 *.o
+build/
+
+# Python y entornos
+__pycache__/
+*.py[cod]
+.venv/
+
+# salidas de perfilado
+perf.data*
+callgrind.out.*
+cachegrind.out.*
 
 # imágenes de trabajo: la de medición la escribe el generador
 *.ppm
 *.pgm
 !motor/tests/datos/*.ppm
 !motor/tests/datos/*.pgm
+
+
+cat << 'EOF' >> .gitignore
+
+# Archivos locales de contexto (no subir al repo)
+AGENTS.md
+CONTEXTO_PROYECTO.md
+ESTADO_ACTUAL.txt
+Proyecto.pdf
+guia_tecnica_*.md
+EOF

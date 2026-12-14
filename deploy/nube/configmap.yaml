@@ -1,0 +1,10 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: filtros-config
+data:
+  OMP_NUM_THREADS: "2"
+  FILTROS_DEFECTO: "gris,gaussiano,sobel,otsu"
+  CONCURRENCIA: "8"
+  URL_TRABAJADOR: "http://trabajador:8000"
+  ENTORNO: "nube"
