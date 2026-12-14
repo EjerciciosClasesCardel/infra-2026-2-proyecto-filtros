@@ -1,0 +1,104 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: despachador
+spec:
+  # Actions instala la plantilla. Cada medición crea una copia activa.
+  suspend: true
+  backoffLimit: 0
+  activeDeadlineSeconds: 600
+  template:
+    metadata:
+      labels:
+        app: despachador
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext:
+        fsGroup: 10001
+      initContainers:
+        - name: generador
+          image: us-central1-docker.pkg.dev/proyecto-ejemplo/filtros/generador:0000000000000000000000000000000000000000
+          command: ["/bin/sh", "-ec"]
+          args:
+            - |
+              if [ -d /datos/entrada ]; then
+                echo 'Se conserva el lote existente en /datos/entrada.'
+                exit 0
+              fi
+              temporal=$(mktemp -d /datos/.entrada.XXXXXX)
+              trap 'rm -rf -- "$temporal"' EXIT
+              for numero in $(seq -w 1 64); do
+                ./generar "$temporal/imagen-$numero.ppm" 1024 1024
+              done
+              chmod 755 "$temporal"
+              mv -T -- "$temporal" /datos/entrada
+              echo 'Se generaron 64 imágenes PPM de 1024x1024.'
+          volumeMounts:
+            - name: datos
+              mountPath: /datos
+          resources:
+            requests:
+              cpu: 100m
+              memory: 64Mi
+            limits:
+              cpu: "1"
+              memory: 256Mi
+      containers:
+        - name: despachador
+          image: us-central1-docker.pkg.dev/proyecto-ejemplo/filtros/despachador:0000000000000000000000000000000000000000
+          workingDir: /datos
+          command: ["python", "-u", "-c"]
+          args:
+            - |
+              import csv
+              import json
+              import math
+              import os
+              import subprocess
+              import tempfile
+              from pathlib import Path
+
+              datos = Path(os.environ["DIRECTORIO_DATOS"])
+              ejecucion = Path(tempfile.mkdtemp(prefix="lote-", dir=datos))
+              (ejecucion / "entrada").symlink_to(datos / "entrada", target_is_directory=True)
+              (ejecucion / "salida").mkdir()
+              (ejecucion / "mediciones").mkdir()
+
+              comando = json.loads(os.environ["COMANDO_DESPACHADOR"])
+              entorno = {**os.environ, "DIRECTORIO_DATOS": str(ejecucion)}
+              subprocess.run(comando, cwd=ejecucion, env=entorno, check=True)
+
+              with (ejecucion / "mediciones" / "servicio.csv").open(newline="") as archivo:
+                  filas = list(csv.reader(archivo))
+              esperado = ["nube", os.environ["TRABAJADORES"], "8", "64"]
+              if not filas or len(filas[-1]) != 5 or filas[-1][:4] != esperado:
+                  raise SystemExit("El despachador no registró un lote completo en el CSV.")
+              segundos = float(filas[-1][4])
+              if not math.isfinite(segundos) or segundos <= 0:
+                  raise SystemExit("La duración del lote debe ser positiva y finita.")
+              print(",".join(filas[-1]))
+          envFrom:
+            - configMapRef:
+                name: filtros-config
+          env:
+            - name: TRABAJADORES
+              value: "3"
+            - name: DIRECTORIO_DATOS
+              value: /datos
+            - name: COMANDO_DESPACHADOR
+              value: "__COMANDO_DESPACHADOR__"
+          volumeMounts:
+            - name: datos
+              mountPath: /datos
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+      volumes:
+        - name: datos
+          persistentVolumeClaim:
+            claimName: datos

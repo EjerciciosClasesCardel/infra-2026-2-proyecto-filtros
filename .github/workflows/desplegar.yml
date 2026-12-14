@@ -1,0 +1,130 @@
+name: Desplegar en GKE
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['docs/**', 'mediciones/**', 'README.md']
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: despliegue-gke
+  cancel-in-progress: false
+
+env:
+  PROYECTO: ${{ vars.GCP_PROJECT_ID }}
+  REGION: us-central1
+  ZONA: us-central1-a
+  REPOSITORIO: filtros
+  CLUSTER: filtros-fase6
+  VERSION: ${{ github.sha }}
+
+jobs:
+  desplegar:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        shell: bash
+        working-directory: fuentes
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: fuentes
+          persist-credentials: false
+
+      - name: Compilar sin advertencias y verificar igualdad byte a byte
+        env:
+          OMP_NUM_THREADS: "8"
+          OMP_DYNAMIC: "false"
+        run: make -C motor CXX='g++ -Werror' pruebas
+
+      - name: Autenticar con Workload Identity Federation
+        uses: google-github-actions/auth@v2
+        with:
+          project_id: ${{ env.PROYECTO }}
+          workload_identity_provider: ${{ secrets.WIF_PROVIDER }}
+          service_account: ${{ secrets.GCP_SA }}
+
+      - name: Instalar Google Cloud CLI y kubectl
+        uses: google-github-actions/setup-gcloud@v2
+        with:
+          install_components: kubectl
+
+      - name: Construir imágenes con el SHA del commit
+        run: |
+          registro="${REGION}-docker.pkg.dev/${PROYECTO:?Configura GCP_PROJECT_ID}/${REPOSITORIO}"
+          docker build -f trabajador/Dockerfile -t "$registro/trabajador:$VERSION" .
+          docker build -t "$registro/despachador:$VERSION" despachador
+          docker build --target builder -f trabajador/Dockerfile -t "$registro/generador:$VERSION" .
+
+      - name: Publicar las imágenes en Artifact Registry
+        run: |
+          host="${REGION}-docker.pkg.dev"
+          registro="$host/$PROYECTO/$REPOSITORIO"
+          gcloud auth configure-docker "$host" --quiet
+          for servicio in trabajador despachador generador; do
+            imagen="$registro/$servicio:$VERSION"
+            if docker buildx imagetools inspect "$imagen" >/dev/null 2>&1; then
+              echo "Se reutiliza $imagen."
+              if [[ "$servicio" == despachador ]]; then
+                docker pull "$imagen"
+              fi
+            else
+              docker push "$imagen"
+            fi
+          done
+
+      - name: Obtener credenciales del clúster
+        uses: google-github-actions/get-gke-credentials@v2
+        with:
+          project_id: ${{ env.PROYECTO }}
+          cluster_name: ${{ env.CLUSTER }}
+          location: ${{ env.ZONA }}
+
+      - name: Preparar los manifiestos del commit
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import subprocess
+          from pathlib import Path
+
+          registro = "{REGION}-docker.pkg.dev/{PROYECTO}/{REPOSITORIO}".format(**os.environ)
+          version = os.environ["VERSION"]
+          imagen = f"{registro}/despachador:{version}"
+          config = json.loads(subprocess.check_output(
+              ["docker", "image", "inspect", "--format", "{{json .Config}}", imagen]
+          ))
+          comando = (config["Entrypoint"] or []) + (config["Cmd"] or [])
+          if not comando:
+              raise SystemExit("La imagen del despachador no define un comando de inicio.")
+
+          registro_base = "us-central1-docker.pkg.dev/proyecto-ejemplo/filtros"
+          version_base = "0" * 40
+          servicios = {
+              "deployment-trabajador.yaml": ("trabajador",),
+              "job-despachador.yaml": ("despachador", "generador"),
+          }
+          for archivo, contenedores in servicios.items():
+              ruta = Path("deploy/nube") / archivo
+              manifiesto = ruta.read_text()
+              for servicio in contenedores:
+                  marcador = f"{registro_base}/{servicio}:{version_base}"
+                  if manifiesto.count(marcador) != 1:
+                      raise SystemExit(f"Referencia de imagen inesperada en {ruta}: {marcador}")
+                  manifiesto = manifiesto.replace(marcador, f"{registro}/{servicio}:{version}")
+              if archivo == "job-despachador.yaml":
+                  marcador = '"__COMANDO_DESPACHADOR__"'
+                  if manifiesto.count(marcador) != 1:
+                      raise SystemExit("Falta el marcador del comando de inicio del despachador.")
+                  manifiesto = manifiesto.replace(marcador, json.dumps(json.dumps(comando)))
+              ruta.write_text(manifiesto)
+          PY
+
+      - name: Aplicar manifiestos y verificar el rollout
+        run: |
+          kubectl delete job despachador --ignore-not-found --timeout=90s
+          kubectl apply -f deploy/nube/
+          kubectl rollout status deployment/trabajador --timeout=300s
