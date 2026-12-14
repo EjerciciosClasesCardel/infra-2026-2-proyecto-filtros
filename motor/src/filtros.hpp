@@ -34,4 +34,8 @@ Imagen gaussiano_directo(const Imagen& e);
 // 2) Otsu con histograma compartido protegido con #pragma omp atomic
 Imagen otsu_compartido(const Imagen& e);
 
+// Ecualización del histograma (imagen de un canal).
+Imagen ecualizar_secuencial(const Imagen& e);
+Imagen ecualizar_paralelo(const Imagen& e);
+
 #endif

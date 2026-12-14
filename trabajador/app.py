@@ -14,7 +14,8 @@ FILTROS_VALIDOS = {
     "caja",
     "gaussiano",
     "sobel",
-    "otsu"
+    "otsu",
+    "ecualizar"
 }
 
 @app.route("/healthz", methods=["GET"])

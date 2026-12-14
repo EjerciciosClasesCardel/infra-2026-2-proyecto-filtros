@@ -18,13 +18,13 @@ El histograma privado por hilo evita la contención sobre el acumulador comparti
 ### 3. Límites encontrados
 
 - **Medición de la cadena completa.** Los resultados de la cadena reportados en `02-motor.md` son una suma de medianas de filtros individuales y no una medición directa de toda la cadena. No permiten conocer el costo real de ejecutar el procesamiento completo en una sola corrida.
-- **Ecualización del histograma.** Este filtro no figura implementado en la versión revisada del motor.
+- **Ecualización del histograma.** Está implementada y se prueba contra su versión secuencial, pero no se midió su speedup.
 - **Recursos de la máquina.** Las cifras dependen del número de CPU lógicas y de las características de memoria de la máquina en la que se hicieron las mediciones.
 
 ### 4. Qué se haría distinto con más tiempo
 
 - Medir directamente la cadena completa con el mismo protocolo utilizado para los filtros individuales.
-- Completar la ecualización del histograma y sus pruebas de corrección y rendimiento.
+- Medir el rendimiento de la ecualización con el mismo protocolo de los demás filtros.
 - Comparar las optimizaciones de localidad y los histogramas privados en máquinas con distinta cantidad de núcleos para determinar cómo cambia el escalado.
 
 ## Fase 2: servicio local con Docker Compose

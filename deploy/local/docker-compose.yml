@@ -12,6 +12,21 @@ services:
       retries: 3
       start_period: 10s
 
+# Genera el lote y ajusta permisos; termina antes de que arranque el despachador.
+  preparar:
+    build:
+      context: ../..
+      dockerfile: despachador/Dockerfile
+    user: "0:0"
+    command:
+      - sh
+      - -c
+      - >-
+        python -c "from pathlib import Path; from preparar_lote import preparar_lote; preparar_lote(Path('/datos'), '/usr/local/bin/generar')"
+        && chown -R 10001:10001 /datos /mediciones
+    volumes:
+      - ../../datos:/datos
+      - ../../mediciones:/mediciones
 
   despachador:
     build:

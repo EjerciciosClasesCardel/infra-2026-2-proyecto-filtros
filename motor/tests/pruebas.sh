@@ -52,7 +52,7 @@ for filtro in gris caja gaussiano; do
 done
 
 ./motor gris "$trabajo/grande.ppm" "$trabajo/grande_gris.pgm"
-for filtro in sobel otsu; do
+for filtro in sobel otsu ecualizar; do
     for hilos in 1 8; do
         OMP_NUM_THREADS=$hilos ./motor "$filtro" "$trabajo/grande_gris.pgm" "$trabajo/$filtro-par-$hilos"
         ./motor "$filtro" "$trabajo/grande_gris.pgm" "$trabajo/$filtro-sec" --secuencial

@@ -106,7 +106,70 @@ int calcular_umbral_otsu(const std::array<std::size_t, 256>& hist, std::size_t t
     return mejor_umbral;
 }
 
+    // Tabla de 256 entradas con la fórmula de ecualización.
+    std::array<unsigned char, 256> tabla_ecualizacion(const std::array<std::size_t, 256>& hist,
+                                                    std::size_t total) {
+        std::array<unsigned char, 256> tabla{};
+        std::size_t acumulado = 0;
+        std::size_t c_min = 0;
+        for (int v = 0; v < 256; ++v) {
+            acumulado += hist[v];
+            if (c_min == 0) c_min = acumulado;
+            if (total == c_min) {
+                tabla[v] = static_cast<unsigned char>(v);  // un solo nivel: no cambia
+            } else if (c_min != 0) {
+                tabla[v] = redondear(static_cast<double>(acumulado - c_min) * 255.0 /
+                                    static_cast<double>(total - c_min));
+            }
+        }
+        return tabla;
+    }
+
 }  // namespace
+
+Imagen ecualizar_secuencial(const Imagen& e) {
+    if (e.canales != 1) throw std::runtime_error("ecualizar espera una imagen de un canal");
+    std::array<std::size_t, 256> hist{};
+    for (const unsigned char v : e.datos) hist[v]++;
+    const auto tabla = tabla_ecualizacion(hist, e.datos.size());
+
+    Imagen s = e;
+    for (std::size_t i = 0; i < s.datos.size(); ++i) s.datos[i] = tabla[e.datos[i]];
+    return s;
+}
+
+Imagen ecualizar_paralelo(const Imagen& e) {
+    if (e.canales != 1) throw std::runtime_error("ecualizar espera una imagen de un canal");
+    const int max_hilos = omp_get_max_threads();
+    std::vector<HistogramaAlineado> privados(max_hilos);
+    Imagen s = e;
+
+    // Reducción: un histograma privado por hilo.
+    #pragma omp parallel
+    {
+        auto& local = privados[omp_get_thread_num()].cuentas;
+        #pragma omp for schedule(static)
+        for (int y = 0; y < e.alto; ++y) {
+            const std::size_t inicio = static_cast<std::size_t>(y) * e.ancho;
+            for (int x = 0; x < e.ancho; ++x) local[e.datos[inicio + x]]++;
+        }
+    }
+
+    std::array<std::size_t, 256> hist{};
+    for (const auto& p : privados) {
+        for (int v = 0; v < 256; ++v) hist[v] += p.cuentas[v];
+    }
+    const auto tabla = tabla_ecualizacion(hist, e.datos.size());
+
+    // Map por filas.
+    #pragma omp parallel for schedule(static)
+    for (int y = 0; y < e.alto; ++y) {
+        const std::size_t inicio = static_cast<std::size_t>(y) * e.ancho;
+        for (int x = 0; x < e.ancho; ++x) s.datos[inicio + x] = tabla[e.datos[inicio + x]];
+    }
+    return s;
+}
+
 
 Imagen caja_secuencial(const Imagen& e) {
     Imagen s = e;

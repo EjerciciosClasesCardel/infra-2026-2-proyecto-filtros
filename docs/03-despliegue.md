@@ -35,7 +35,7 @@ En ambos Dockerfiles se crea el grupo y usuario `appuser`, con GID y UID 10001, 
  
 El archivo de despliegue es `deploy/local/docker-compose.yml`. Se invoca desde la raíz del repositorio con `-f deploy/local/docker-compose.yml`.
  
-La configuración define dos servicios:
+La configuración define tres servicios:
  
 - `trabajador`: construye la imagen desde `trabajador/Dockerfile`, establece `OMP_NUM_THREADS=2` y tiene un *healthcheck* que consulta `/readyz`.
 - `despachador`: construye la imagen desde `despachador/Dockerfile`, se comunica con `http://trabajador:8000`, utiliza concurrencia `8`, registra el entorno como `local` y monta las carpetas de datos y mediciones.
@@ -50,48 +50,54 @@ El siguiente fragmento corresponde a la configuración del repositorio, con come
 services:
   trabajador:
     build:
-      # El contexto es la raíz porque el Dockerfile necesita copiar motor/
-      # y trabajador/.
       context: ../..
       dockerfile: trabajador/Dockerfile
     environment:
-      # Cantidad de hilos OpenMP por ejecución del motor.
       OMP_NUM_THREADS: "2"
     healthcheck:
-      # La instancia se considera saludable cuando /readyz responde 200
-      # (urlopen lanza una excepción con cualquier otro código). Se usa
-      # Python porque la imagen slim no incluye curl.
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/readyz', timeout=3)"]
       interval: 10s
       timeout: 5s
       retries: 3
       start_period: 10s
- 
+
+# Genera el lote y ajusta permisos; termina antes de que arranque el despachador.
+  preparar:
+    build:
+      context: ../..
+      dockerfile: despachador/Dockerfile
+    user: "0:0"
+    command:
+      - sh
+      - -c
+      - >-
+        python -c "from pathlib import Path; from preparar_lote import preparar_lote; preparar_lote(Path('/datos'), '/usr/local/bin/generar')"
+        && chown -R 10001:10001 /datos /mediciones
+    volumes:
+      - ../../datos:/datos
+      - ../../mediciones:/mediciones
+
   despachador:
     build:
       context: ../..
       dockerfile: despachador/Dockerfile
     environment:
-      # Nombre DNS del servicio trabajador dentro de la red Compose.
       URL_TRABAJADOR: "http://trabajador:8000"
-      # Máximo de tareas de imagen ejecutadas concurrentemente.
       CONCURRENCIA: "8"
       ENTORNO: "local"
-      # Solo se registra en el CSV; debe coincidir con --scale trabajador=N.
       TRABAJADORES: "${TRABAJADORES:-1}"
-      # Archivo CSV persistente en la carpeta mediciones del anfitrión.
       ARCHIVO_CSV: "/mediciones/servicio.csv"
     volumes:
-      # Solo el despachador monta el almacenamiento.
       - ../../datos:/datos
       - ../../mediciones:/mediciones
     depends_on:
       trabajador:
-        # Espera a que el trabajador responda /readyz, no solo a que arranque.
         condition: service_healthy
 ```
  
 No se declara un montaje de `datos/` ni de `mediciones/` en el trabajador. El almacenamiento queda aislado en el despachador. Se usa un montaje de carpetas del anfitrión (*bind mount*) en lugar de un volumen con nombre para poder inspeccionar las entradas, las salidas y el CSV directamente desde el repositorio.
+
+El servicio `preparar` genera las 64 imágenes de 1024×1024 y ajusta los permisos antes de que arranque el despachador (`service_completed_successfully`). Así un clon limpio corre el lote con `docker compose -f deploy/local/docker-compose.yml up --build`, sin pasos manuales.
  
 ## 4. Ejecución local
  
@@ -100,7 +106,7 @@ No se declara un montaje de `datos/` ni de `mediciones/` en el trabajador. El al
 - Docker Desktop instalado y en ejecución.
 - Docker Compose disponible desde la terminal.
 - El repositorio descargado.
-- Las imágenes de entrada ubicadas en `datos/entrada/` (las imágenes no se versionan; el `README.md` de la raíz indica cómo generarlas).
+- Las imágenes de entrada no requieren preparación manual: las genera el servicio `preparar`.
  
 Los comandos siguientes se ejecutan en PowerShell desde la carpeta raíz del repositorio. Se define una variable con la ruta del archivo Compose para abreviarlos:
  
@@ -610,7 +616,7 @@ $$
 
 Al pasar de una a tres réplicas el tiempo de procesamiento del lote se redujo un 45.27 %, mientras que el throughput aumentó un 82.71 %. La mejora no es proporcional al número de réplicas, ya que los trabajadores comparten los recursos del mismo nodo. Los cuatro escenarios muestran un aumento del throughput al incrementar el número de trabajadores dentro de cada entorno, aunque en las corridas reportadas el servicio local obtuvo cifras superiores a las de GKE. No se puede atribuir esta diferencia únicamente al uso de Kubernetes, puesto que las características de la infraestructura no son equivalentes.
 
-Los tiempos de GKE se incorporan a `mediciones/servicio.csv` con los mismos campos de las corridas locales.
+Los tiempos de GKE se incorporan a `mediciones/servicio-gke.csv` con los mismos campos de las corridas locales.
 
 ## 14. Gasto y eliminación del clúster
 

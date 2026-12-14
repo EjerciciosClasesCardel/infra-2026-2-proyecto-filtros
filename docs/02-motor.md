@@ -8,6 +8,7 @@ Todos los filtros implementados en `motor/src/filtros.cpp` respetan las convenci
 2. **Aritmética en doble precisión:** Todas las acumulaciones y pesos de convolución se calculan en coma flotante `double`. La conversión a entero de 8 bits (`unsigned char`) se realiza únicamente al escribir el píxel final mediante `redondear(v)` ($\lfloor v + 0.5 \rfloor$ saturado al intervalo $[0, 255]$).
 3. **Verificación byte a byte:** El script automatizado `motor/tests/pruebas.sh` ejecuta el comparador binario (`./comparar`) sobre imágenes de prueba y sobre una imagen sintética de $512 \times 512$ verificando que la salida paralela con $1$ y $8$ hilos sea idéntica byte a byte a la versión secuencial tanto para cada filtro individual (`gaussiano`, `sobel`, `otsu`) como para la cadena completa (`gris,gaussiano,sobel,otsu`). El motor compila limpio sin advertencias bajo `-std=c++17 -O2 -Wall -Wextra -fopenmp`.
 
+![Pruebas de corrección en GitHub Actions](image/pruebas.jpeg)
 ---
 
 ## 2. Implementación de los filtros y estrategia de paralelización
@@ -17,7 +18,7 @@ Todos los filtros implementados en `motor/src/filtros.cpp` respetan las convenci
 * **Implementación:** El filtro suaviza la imagen utilizando una máscara de $5 \times 5$ factorizada en dos pasadas unidimensionales con el núcleo binomial:
   $$k = \frac{1}{16} \begin{bmatrix} 1 & 4 & 6 & 4 & 1 \end{bmatrix}$$
   En la primera pasada (horizontal) se calcula $T(x, y) = \sum_{i=-2}^{2} k_{i} \, I(x+i, y)$ almacenando los resultados en un arreglo intermedio `std::vector<double>` para evitar pérdida de precisión por redondeo intermedio. En la segunda pasada (vertical) se evalúa $O(x, y) = \text{redondeo}\left(\sum_{j=-2}^{2} k_{j} \, T(x, y+j)\right)$ sobre dicho arreglo intermedio. Adicionalmente, se implementó la variante directa 2D (`gaussiano_directo`, $25$ multiplicaciones por píxel frente a $10$ de la separable) para contrastar la ganancia algorítmica.
-* **Estrategia OpenMP:** Patrón *stencil* en dos etapas. Ambas pasadas se paralelizan con `#pragma omp parallel for schedule(static)` sobre el bucle externo de las filas (`y`), existiendo una barrera implícita de sincronización entre la pasada horizontal y la vertical para garantizar que `temp` esté completamente calculado antes de ser leído verticalmente.
+* **Estrategia OpenMP:** Patrón *stencil* en dos etapas. La pasada horizontal se reparte por filas con `#pragma omp parallel for schedule(static)`. La vertical, tras la optimización de localidad, se reparte por bloques de 64 columnas, y cada bloque recorre las filas en orden, así que dentro del bloque el acceso sigue siendo contiguo. La barrera implícita entre pasadas garantiza que `temp` esté completo antes de leerlo.
 
 ### 2.2. Sobel y magnitud del gradiente
 
@@ -35,17 +36,23 @@ Todos los filtros implementados en `motor/src/filtros.cpp` respetan las convenci
 * **Estrategia OpenMP y *false sharing*:**
   * **Histograma (Patrón reducción):** Actualizar un único arreglo compartido con `#pragma omp atomic` (`otsu_compartido`) serializa los accesos a memoria y degrada el rendimiento por contención. Para evitarlo, `otsu_paralelo` asigna un histograma privado por hilo dentro de una estructura alineada a línea de caché (`struct alignas(64) HistogramaAlineado`), eliminando el *false sharing* entre hilos contiguos en memoria. Al finalizar el recorrido paralelo, se realiza una reducción secuencial de los $p$ histogramas privados ($p \times 256$ sumas).
   * **Barrido de umbrales (Ley de Amdahl):** El cálculo de $\sigma_B^2(t)$ sobre los $255$ niveles posibles se mantiene secuencial, ya que su costo computacional frente a los $N = W \cdot H$ píxeles de la imagen es despreciable ($255 \ll 16{,}777{,}216$ en una imagen de $4096 \times 4096$).
+  * **Fracción secuencial estimada:** Por conteo de operaciones en una imagen de $4096 \times 4096$, el histograma y la binarización suman $2N = 33\,554\,432$ iteraciones sobre píxeles, frente a unas $511$ del cálculo de umbrales. Así, $f \approx \frac{511}{2N + 511} \approx 1{,}5 \times 10^{-5}$ y, por la Ley de Amdahl, $S(8) = \frac{1}{f + (1 - f)/8} \approx 7{,}999$. Es una estimación, no una medición: el barrido no explica el speedup medido, que está limitado por otros factores.
   * **Binarización (Patrón *map*):** Se reparte por filas con `#pragma omp parallel for schedule(static)`.
 
-### 2.4. Justificación del reparto por filas y planificación estática
+### 2.4. Ecualización del histograma
 
-En todos los filtros paralelos se eligió repartir el ciclo externo de las **filas (`y`)** y no el de las columnas (`x`) debido a la organización de la memoria en C++ (*row-major order*): los píxeles contiguos de una misma fila ocupan direcciones adyacentes en RAM. Al asignar bandas horizontales contiguas a cada hilo, las lecturas secuenciales cargan líneas de caché completas útiles (*spatial locality*), mientras que repartir por columnas provocaría saltos de $W \times \text{canales}$ bytes entre iteraciones consecutivas y invalidaciones constantes de caché. Se empleó `schedule(static)` porque la carga de trabajo por fila es uniforme y predecible, evitando la sobrecarga de planificación dinámica en tiempo de ejecución.
+* **Implementación:** Con el acumulado $c(v) = \sum_{u \le v} h(u)$, cada píxel se transforma así:
+  $$O(x, y) = \text{redondeo}\left(\frac{c(I(x, y)) - c_{min}}{N - c_{min}} \cdot 255\right)$$
+  Se calcula una vez por nivel en una tabla de 256 entradas. Si la imagen tiene un solo nivel, queda sin cambios.
+* **Estrategia OpenMP:** Reducción con un histograma privado por hilo alineado a 64 bytes y luego un *map* por filas con `schedule(static)`. La tabla se construye en secuencial.
+
+### 2.5. Justificación del reparto por filas y planificación estática
+
+En los filtros paralelos, salvo la pasada vertical del gaussiano, se eligió repartir el ciclo externo de las **filas (`y`)** y no el de las columnas (`x`) debido a la organización de la memoria en C++ (*row-major order*): los píxeles contiguos de una misma fila ocupan direcciones adyacentes en RAM. Al asignar bandas horizontales contiguas a cada hilo, las lecturas secuenciales cargan líneas de caché completas útiles (*spatial locality*), mientras que repartir por columnas provocaría saltos de $W \times \text{canales}$ bytes entre iteraciones consecutivas y invalidaciones constantes de caché. Se empleó `schedule(static)` porque la carga de trabajo por fila es uniforme y predecible, evitando la sobrecarga de planificación dinámica en tiempo de ejecución.
 
 ---
 
 ## 3. Entorno de medición y resultados experimentales
-
-*(Sección reservada para las mediciones sobre la imagen de $4096 \times 4096$)*
 
 Todas las mediciones se ejecutaron sobre una imagen de prueba de $4096 \times 4096$ píxeles, realizando $5$ repeticiones por configuración, descartando la primera corrida y tomando la mediana de las $4$ restantes, con el tiempo medido en milisegundos.
 
@@ -70,6 +77,21 @@ Con base en los datos registrados en `mediciones/motor.csv` (mediana de 4 ejecuc
 | `sobel` | 159.385 | 79.1341 | 2.01 | 1.01 | 77.3117 | 2.06 | 0.52 | 82.5031 | 1.93 | 0.24 |
 | `otsu` | 23.1238 | 15.1344 | 1.53 | 0.76 | 11.228 | 2.06 | 0.51 | 17.6973 | 1.31 | 0.16 |
 | Cadena completa (suma)| 1083.94 | 679.42 | 1.60 | 0.80 | 652.58 | 1.66 | 0.42 | 662.45 | 1.64 | 0.20 |
+
+```mermaid
+xychart-beta
+    title "Speedup contra número de hilos"
+    x-axis "Hilos" [1, 2, 4, 8]
+    y-axis "Speedup" 0 --> 8
+    line [1, 2, 4, 8]
+    line [1.00, 1.54, 1.60, 1.60]
+    line [1.00, 2.01, 2.06, 1.93]
+    line [1.00, 1.53, 2.06, 1.31]
+    line [1.00, 1.60, 1.66, 1.64]
+```
+
+Orden de las series: ideal, gaussiano, sobel, otsu y cadena (suma).
+
 
 * **Lectura de escalamiento:** Al pasar de $1$ a $2$ núcleos físicos (`sobel` alcanza $S(2) \approx 2.01$, $E(2) \approx 1.01$), el escalamiento es favorable. A partir de $4$ hilos (donde se agotan las $4$ CPUs lógicas / *Hyper-Threading* de los $2$ núcleos físicos) y especialmente con $8$ hilos (sobrecarga de hilos en una CPU de $2$ núcleos físicos y saturación del ancho de banda hacia memoria principal), la eficiencia cae y los tiempos se estabilizan o suben ligeramente.
 
